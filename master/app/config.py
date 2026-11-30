@@ -66,6 +66,30 @@ class Settings(BaseSettings):
     # JWKS para verificar el swapToken; por defecto {raíz de la wallet}/.well-known/jwks.json.
     wallet_jwks_url: str | None = None
 
+    # Feed en tiempo real del panel (RF01 de la E3, ADR 0009 y docs/feed-tiempo-real.md).
+    # URL del stream que se le entrega al navegador junto con el ticket. En producción es
+    # https://melchort.me/feed/stream, porque el stream no pasa por API Gateway; en local basta
+    # la ruta relativa, que el proxy de Vite reenvía a master.
+    feed_stream_url: str = "/feed/stream"
+    # Vida de un ticket: alcanza para abrir el EventSource y no sirve una segunda vez.
+    feed_ticket_ttl_seconds: int = Field(default=30, gt=0)
+    # Pasado este plazo master cierra el stream con `session-expired` y el panel pide otro
+    # ticket con su JWT: un token vencido deja de recibir eventos a lo más en este tiempo.
+    feed_max_stream_seconds: float = Field(default=900, gt=0)
+    feed_poll_seconds: float = Field(default=1.0, gt=0)
+    # Comentario SSE cuando no hay eventos, para que Nginx y el navegador no corten por inactividad.
+    feed_keepalive_seconds: float = Field(default=15, gt=0)
+    # Eventos recientes de cada fuente que recibe un panel que abre el feed sin Last-Event-ID.
+    feed_backfill_per_source: int = Field(default=25, ge=0)
+    # Cuánto se espera a que se llene un hueco en los id de una tabla antes de darlo por
+    # perdido (rollback o ON CONFLICT). Ver app/feed/cursor.py.
+    feed_settle_seconds: float = Field(default=3.0, ge=0)
+    # Streams abiertos a la vez en cada réplica: cada uno consulta la base una vez por segundo.
+    feed_max_streams: int = Field(default=20, gt=0)
+    # Token que New Relic manda en `Authorization: Bearer` a POST /internal/alerts. Es un
+    # secreto. Vacío, el endpoint responde 503: nunca queda abierto sin token.
+    alerts_webhook_token: str | None = None
+
     # El .env es compartido por los tres containers, así que las variables del
     # broker llegan acá aunque master no las use.
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

@@ -30,6 +30,15 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
+def new_session() -> AsyncSession:
+    """Sesión suelta para quien no vive dentro de un request corto.
+
+    El feed SSE (app/feed) la usa: un stream dura minutos, y una sesión de `get_session`
+    retendría una conexión del pool todo ese tiempo. Se usa con `async with`.
+    """
+    return _session_factory()
+
+
 async def create_schema() -> None:
     """Crea las tablas que falten.
 

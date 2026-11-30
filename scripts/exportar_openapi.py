@@ -48,8 +48,28 @@ SUMMARIES = {
     ("/strategy/offer", "get"): "Consultar la configuración de la oferta propia (RF04)",
     ("/strategy/offer", "patch"): "Actualizar precio y cantidad de la oferta (RF04)",
     ("/strategy/swaps", "get"): "Consultar los swaps propios en curso (RF04)",
+    ("/feed/ticket", "post"): "Ticket de un solo uso para abrir el feed en tiempo real (RF01 E3)",
+    ("/feed/stream", "get"): "Feed en tiempo real del panel por SSE (RF01 E3)",
 }
 PUBLIC_WITHOUT_TOKEN = {"/health"}
+
+# Rutas que no pasan por API Gateway y se autentican con el ticket de /feed/ticket (ADR 0009).
+TICKET_AUTH = {"/feed/stream"}
+DIRECT_SERVERS = [
+    {
+        "url": "https://melchort.me",
+        "description": "Producción (Nginx directo: la HTTP API del gateway no hace streaming)",
+    },
+    {"url": "http://127.0.0.1:8001", "description": "Local (master-1)"},
+]
+TICKET_SCHEME = {
+    "type": "apiKey",
+    "in": "query",
+    "name": "ticket",
+    "description": "Ticket de un solo uso de POST /feed/ticket; vence en 30 segundos.",
+}
+TICKET_REJECTED = "Ticket inválido, vencido o ya usado (lo responde master)"
+STREAM_FULL = "Demasiados feeds abiertos en la réplica; reintentar tras Retry-After"
 
 DESCRIPTION = """\
 API HTTP pública del nodo de Talca (TAL). La interfaz la consume solo a través de API
@@ -63,10 +83,13 @@ Gateway (`https://api.melchort.me`), que exige un JWT de Auth0 y agrega los head
 - RF05: `/message-log`
 - RF02 (E2): `/market/book`; motor comprador: `/market/bids`
 - RF06: `/experiments/span`
+- RF01 (E3): `/feed/ticket`, por el gateway, y `/feed/stream` (SSE), directo por Nginx en
+  `https://melchort.me` y autenticado con el ticket
 - E0: `/history`
 
-Los endpoints `/internal/*` (contrato entre connector y master) quedan fuera de este archivo:
-están documentados en `backend/docs/ciclo-negociacion.md` y Nginx los bloquea.
+Los endpoints `/internal/*` (contrato entre connector y master, y el webhook de alertas de New
+Relic) quedan fuera de este archivo: están documentados en `backend/docs/ciclo-negociacion.md`
+y `backend/docs/feed-tiempo-real.md`.
 
 Archivo generado con `backend/scripts/exportar_openapi.py`; no se edita a mano.
 """
@@ -90,7 +113,7 @@ ERROR_SCHEMA = {
 def build_spec() -> dict:
     spec = app.openapi()
 
-    spec["info"] = {"title": "EnergyShark E2 API", "version": "2.0.0", "description": DESCRIPTION}
+    spec["info"] = {"title": "EnergyShark E3 API", "version": "3.0.0", "description": DESCRIPTION}
     spec["servers"] = [
         {"url": "https://api.melchort.me", "description": "Producción (API Gateway)"},
         {"url": "http://127.0.0.1:8001", "description": "Local (master-1, sin JWT)"},
@@ -99,7 +122,8 @@ def build_spec() -> dict:
 
     components = spec["components"]
     components["securitySchemes"] = {
-        "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}
+        "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+        "feedTicket": TICKET_SCHEME,
     }
     components["schemas"]["ErrorDetail"] = ERROR_SCHEMA
 
@@ -125,6 +149,10 @@ def build_spec() -> dict:
                     response["description"] = "Parámetros o cuerpo inválidos"
             if path in PUBLIC_WITHOUT_TOKEN:
                 operation["security"] = []
+            elif path in TICKET_AUTH:
+                operation["security"] = [{"feedTicket": []}]
+                responses["401"] = _json_response(TICKET_REJECTED, "ErrorDetail")
+                responses["503"] = _json_response(STREAM_FULL, "ErrorDetail")
             else:
                 responses["401"] = copy.deepcopy(UNAUTHORIZED)
             if path in NOT_FOUND:
@@ -135,6 +163,8 @@ def build_spec() -> dict:
                     "Siempre: negotiation-proposal está retirado en el protocolo v3",
                     "ErrorDetail",
                 )
+        if path in TICKET_AUTH:
+            operations["servers"] = copy.deepcopy(DIRECT_SERVERS)
 
     _drop_unused_schemas(spec)
     return spec
