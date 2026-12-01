@@ -216,3 +216,34 @@ archivos, ejecutó los comandos de AWS y GitHub y abrió los PRs. Los commits co
 - **Correcciones del integrante:** ninguna hasta ahora (pendiente de revisión en el PR).
 - **Referencia:** rama `docs/arquitectura-y-contrato` (backend) y rama
   `docs/contrato-api-y-mensajes` (contratos).
+
+## 2026-12-01 — E3, Rol 1: base de IaC, saga de humo y Prowler inicial
+
+- **Herramienta y modo:** Claude Code, Claude Opus 5.5, agéntico.
+- **Tarea:** leer el enunciado de la E3, repartirlo en 4 roles y, como Rol 1 (AWS y New Relic),
+  dejar la base de infraestructura como código y el reporte inicial de Prowler.
+- **Prompts relevantes:**
+  > "Divide las tareas de manera equitativa para 4 roles. Todas las tareas relacionadas a AWS o new relic deben ser asignadas al mismo rol. Evita al maximo la interdependencia de tareas."
+
+  > "Genera el plan incial de implementacion de la infraestructura como código. No hagas commit ni push. Solo genera el plan y la especificación de los cambios a realizar."
+- **Qué produjo la IA:**
+  - Spec y plan en `docs/superpowers/` (Terraform en tres stacks, CI que aplica `live`).
+  - `infra/bootstrap` (bucket de estado, rol OIDC del CI con permissions boundary, política de
+    Step Functions para el rol de la EC2), `infra/live` (secreto sin valor, budget de Step
+    Functions + Lambda, saga de humo) e `infra/recreate` (EC2, ECR, IAM, API Gateway y frontend
+    existentes, solo descritos).
+  - `.github/workflows/infra.yml`; `connector/saga_gateway.py` (interfaz I2) con tests;
+    `scripts/smoke_saga.py`; runbook en `infra/README.md` y § 12 de `docs/infraestructura.md`.
+  - Reporte inicial de Prowler en `docs/prowler/inicial/`, con el ID de access key enmascarado.
+- **Verificación:**
+  - 12 tests nuevos del adaptador; suite completa con 178 pasados (integración saltada sin
+    Postgres); `ruff check` sin errores.
+  - `terraform validate` y `fmt -check` de los tres stacks.
+  - `bootstrap` aplicado (10 recursos, sin cambios sobre lo existente) y su estado migrado a S3;
+    `plan` posterior sin diferencias.
+  - `plan` de `live` con 10 recursos a crear; simulación de IAM del rol del CI: permite lo que
+    necesita el apply y niega crear roles sin boundary, escribir en `energyshark-ec2` y leer el
+    secreto.
+- **Correcciones del integrante:** eligió Terraform, estado en S3 con lockfile y que el CI aplique
+  al mergear (la IA recomendaba aplicar en local).
+- **Referencia:** rama `feat/e3-infra`.
