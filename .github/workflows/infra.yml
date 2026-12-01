@@ -1,0 +1,70 @@
+# Terraform (E3, RNF02). En PR valida los tres stacks; en main aplica infra/live.
+# bootstrap se aplica a mano y recreate nunca se aplica en esta cuenta (ver infra/README.md).
+name: Infra (Terraform)
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - "saga/**"
+      - ".github/workflows/infra.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - "saga/**"
+      - ".github/workflows/infra.yml"
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.17.2"
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        stack: [bootstrap, live, recreate]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - run: terraform fmt -check -recursive
+        working-directory: infra/${{ matrix.stack }}
+      - run: terraform init -backend=false -input=false
+        working-directory: infra/${{ matrix.stack }}
+      - run: terraform validate
+        working-directory: infra/${{ matrix.stack }}
+
+  aplicar-live:
+    needs: validar
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # Nunca dos applies en paralelo (el lockfile de S3 es la segunda defensa).
+    concurrency:
+      group: terraform-live
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_VAR_budget_emails: ${{ vars.BUDGET_EMAILS }}
+    defaults:
+      run:
+        working-directory: infra/live
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.TF_ROLE_ARN }}
+          aws-region: us-east-2
+      - run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+      - run: terraform plan -input=false -out=tfplan
+      - run: terraform apply -input=false tfplan

@@ -12,6 +12,8 @@ on:
     paths-ignore:
       - "docs/**"
       - "**.md"
+      - "infra/**"
+      - "saga/**"
   pull_request:
   workflow_dispatch:
     inputs:
