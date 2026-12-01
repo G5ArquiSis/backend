@@ -25,6 +25,9 @@ env:
 jobs:
   validar:
     runs-on: ubuntu-latest
+    # El provider de New Relic exige api_key incluso al validar; este valor no es una credencial.
+    env:
+      NEW_RELIC_API_KEY: solo-para-validar
     strategy:
       matrix:
         stack: [bootstrap, live, recreate]
@@ -53,6 +56,9 @@ jobs:
       id-token: write
     env:
       TF_VAR_budget_emails: ${{ vars.BUDGET_EMAILS }}
+      NEW_RELIC_API_KEY: ${{ secrets.NEW_RELIC_API_KEY }}
+      TF_VAR_newrelic_account_id: ${{ vars.NEW_RELIC_ACCOUNT_ID }}
+      TF_VAR_alerts_webhook_token: ${{ secrets.ALERTS_WEBHOOK_TOKEN }}
     defaults:
       run:
         working-directory: infra/live
@@ -65,6 +71,18 @@ jobs:
         with:
           role-to-assume: ${{ vars.TF_ROLE_ARN }}
           aws-region: us-east-2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Layer de dependencias de la saga (saga.tf lo espera en build/layer/python). Ruedas para
+      # Lambda (Linux x86_64, Python 3.12), no las del runner.
+      - name: Construir el layer de la saga
+        run: |
+          if [ -f ../../saga/requirements.txt ]; then
+            pip install -r ../../saga/requirements.txt -t build/layer/python \
+              --only-binary=:all: --platform manylinux2014_x86_64 \
+              --python-version 3.12 --implementation cp
+          fi
       - run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
       - run: terraform plan -input=false -out=tfplan
       - run: terraform apply -input=false tfplan
