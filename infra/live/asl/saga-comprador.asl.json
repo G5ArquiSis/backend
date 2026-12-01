@@ -1,0 +1,373 @@
+{
+  "Comment": "Saga del comprador (E3): verificar el swapToken, revisar el plazo, aceptar el swap en la wallet y reconciliar si no llega el callback. Rechazar es un resultado normal y avisa a la estrategia. Terminales: Liquidado, Rechazado (Succeed) y Fallo (Fail, solo bugs).",
+  "StartAt": "Verificar",
+  "TimeoutSeconds": 1800,
+  "States": {
+    "Verificar": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_verificar}",
+        "Payload": {
+          "rol": "comprador",
+          "estado.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "salida.$": "$.Payload"
+      },
+      "ResultPath": "$.verificacion",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WalletReintentable"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "TokenInvalido",
+            "SwapRechazado"
+          ],
+          "ResultPath": "$.error",
+          "Next": "AvisarRechazo"
+        },
+        {
+          "ErrorEquals": [
+            "WalletBug",
+            "WalletNoAutorizado"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        }
+      ],
+      "Next": "RevisarPlazo"
+    },
+    "RevisarPlazo": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_revisar_plazo}",
+        "Payload": {
+          "rol": "comprador",
+          "estado.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "alcanza.$": "$.Payload.alcanza"
+      },
+      "ResultPath": "$.plazo",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WalletReintentable"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        }
+      ],
+      "Next": "EvaluarPlazo"
+    },
+    "EvaluarPlazo": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.plazo.alcanza",
+          "BooleanEquals": true,
+          "Next": "Aceptar"
+        }
+      ],
+      "Default": "AvisarRechazo"
+    },
+    "Aceptar": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${lambda_aceptar}",
+        "Payload": {
+          "taskToken.$": "$$.Task.Token",
+          "rol": "comprador",
+          "estado.$": "$"
+        }
+      },
+      "ResultPath": "$.aceptacion",
+      "TimeoutSeconds": 90,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WalletReintentable"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Reconciliar"
+        },
+        {
+          "ErrorEquals": [
+            "SwapRechazado"
+          ],
+          "ResultPath": "$.error",
+          "Next": "AvisarRechazo"
+        },
+        {
+          "ErrorEquals": [
+            "WalletBug",
+            "WalletNoAutorizado"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        }
+      ],
+      "Next": "Registrar"
+    },
+    "Reconciliar": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_reconciliar}",
+        "Payload": {
+          "rol": "comprador",
+          "estado.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.status"
+      },
+      "ResultPath": "$.reconciliacion",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WalletReintentable"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WalletBug",
+            "WalletNoAutorizado"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        }
+      ],
+      "Next": "EvaluarReconciliacion"
+    },
+    "EvaluarReconciliacion": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "settled",
+          "Next": "Registrar"
+        }
+      ],
+      "Default": "AvisarRechazo"
+    },
+    "Registrar": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_registrar}",
+        "Payload": {
+          "rol": "comprador",
+          "estado.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "salida.$": "$.Payload"
+      },
+      "ResultPath": "$.registro",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WalletReintentable"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        }
+      ],
+      "Next": "Liquidado"
+    },
+    "AvisarRechazo": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_avisar_rechazo}",
+        "Payload": {
+          "rol": "comprador",
+          "estado.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "salida.$": "$.Payload"
+      },
+      "ResultPath": "$.rechazo",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WalletReintentable"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2,
+          "MaxAttempts": 4,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Fallo"
+        }
+      ],
+      "Next": "Rechazado"
+    },
+    "Liquidado": {
+      "Type": "Succeed"
+    },
+    "Rechazado": {
+      "Type": "Succeed"
+    },
+    "Fallo": {
+      "Type": "Fail",
+      "Error": "SagaCompradorFallida",
+      "Cause": "Error no recuperable: bug del contrato con la wallet o fallo al registrar o avisar"
+    }
+  }
+}

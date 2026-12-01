@@ -40,7 +40,16 @@ resource "aws_iam_role_policy" "ci_terraform" {
           "arn:aws:states:${local.r}:${local.a}:execution:energyshark-*:*",
         ]
       },
-      { Sid = "Lambda", Effect = "Allow", Action = "lambda:*", Resource = "arn:aws:lambda:${local.r}:${local.a}:function:energyshark-*" },
+      {
+        Sid    = "Lambda"
+        Effect = "Allow"
+        Action = "lambda:*"
+        Resource = [
+          "arn:aws:lambda:${local.r}:${local.a}:function:energyshark-*",
+          "arn:aws:lambda:${local.r}:${local.a}:layer:energyshark-*",
+          "arn:aws:lambda:${local.r}:${local.a}:layer:energyshark-*:*",
+        ]
+      },
       {
         Sid    = "LogsDelProyecto"
         Effect = "Allow"
