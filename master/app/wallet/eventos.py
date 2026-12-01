@@ -84,7 +84,10 @@ async def apply_wallet_event(session, message, now, settings):
     if inserted.scalar_one_or_none() is None:
         return DUPLICATE
 
-    if message["type"] == "swap-proposed":
+    from app.saga.repository import manages_event
+
+    saga_managed = await manages_event(session, message)
+    if message["type"] == "swap-proposed" and not saga_managed:
         from app.market.swaps import apply_swap_proposed
 
         await apply_swap_proposed(
@@ -94,7 +97,12 @@ async def apply_wallet_event(session, message, now, settings):
             settings,
         )
 
-    if message["type"] in {"swap-settled", "swap-rejected", "swap-expired", "swap-cancelled"}:
+    if not saga_managed and message["type"] in {
+        "swap-settled",
+        "swap-rejected",
+        "swap-expired",
+        "swap-cancelled",
+    }:
         from app.market.swaps import apply_swap_terminal_event
 
         await apply_swap_terminal_event(session, message, now, settings)
