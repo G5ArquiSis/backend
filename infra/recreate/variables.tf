@@ -9,8 +9,9 @@ variable "instance_type" {
 }
 
 variable "ssh_cidr" {
-  description = "CIDR desde el que se permite SSH (por ejemplo, la IP del administrador /32)."
+  description = "CIDR permitido para SSH; null (por defecto) deja el puerto 22 cerrado y la EC2 se opera por SSM."
   type        = string
+  default     = null
 }
 
 variable "key_name" {

@@ -19,6 +19,7 @@ resource "aws_security_group" "backend" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ssh" {
+  count             = var.ssh_cidr == null ? 0 : 1
   security_group_id = aws_security_group.backend.id
   cidr_ipv4         = var.ssh_cidr
   ip_protocol       = "tcp"

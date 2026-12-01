@@ -1,5 +1,5 @@
 # Copiar a terraform.tfvars (ignorado por git) solo en una cuenta limpia.
-ssh_cidr                      = "203.0.113.10/32"
+ssh_cidr                      = null # o "203.0.113.10/32" para habilitar SSH
 key_name                      = null
 api_certificate_arn           = "arn:aws:acm:us-east-2:111111111111:certificate/xxxxxxxx"
 app_certificate_arn_us_east_1 = "arn:aws:acm:us-east-1:111111111111:certificate/xxxxxxxx"
