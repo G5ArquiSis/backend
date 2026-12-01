@@ -9,3 +9,7 @@ output "ci_role_arn" {
 output "boundary_arn" {
   value = aws_iam_policy.boundary.arn
 }
+
+output "newrelic_integration_role_arn" {
+  value = aws_iam_role.newrelic_integration.arn
+}

@@ -10,6 +10,10 @@ terraform {
       source  = "hashicorp/archive"
       version = "~> 2.7"
     }
+    newrelic = {
+      source  = "newrelic/newrelic"
+      version = "~> 3.0"
+    }
   }
 
   # El bucket se pasa con -backend-config="bucket=..." (depende de la cuenta).
@@ -31,4 +35,10 @@ provider "aws" {
       Stack     = "live"
     }
   }
+}
+
+# La API key (User key) llega por la variable de entorno NEW_RELIC_API_KEY; no se pasa por variables.
+provider "newrelic" {
+  account_id = var.newrelic_account_id
+  region     = "US"
 }

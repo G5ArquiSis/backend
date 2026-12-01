@@ -26,3 +26,9 @@ variable "attach_ec2_saga_policy" {
   type        = bool
   default     = true
 }
+
+variable "newrelic_account_id" {
+  description = "ID de la cuenta de New Relic; se usa como ExternalId al asumir el rol de la integración con AWS."
+  type        = string
+  default     = "8591548"
+}
