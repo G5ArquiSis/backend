@@ -18,6 +18,8 @@
 | [gates-e2.md](gates-e2.md) — checklist de los gates G01 a G09 con su evidencia | Gates E2 | E |
 | [`scripts/ensayos/README.md`](../scripts/ensayos/README.md) — ensayos de las anomalías de la demo, escenario de punta a punta y caída de contenedores | Demo | E |
 | [`scripts/fake_wallet/README.md`](../scripts/fake_wallet/README.md) — wallet y broker falsos para desarrollo local | Pruebas | E |
+| [alertas.md](alertas.md) — las 5 alertas de la E3: señal, condición, umbral, detección y canal (interfaz I5) | RNF01 (E3) | Rol 4 (E3) |
+| [runbook-alertas.md](runbook-alertas.md) — qué hacer cuando suena cada alerta | RDOC04 (E3) | Rol 4 (E3) |
 
 Los schemas de mensajes y el OpenAPI (RDOC04) viven en el repo
 [`contratos`](https://github.com/G5ArquiSis/contratos). El CI comprueba que el OpenAPI coincida
