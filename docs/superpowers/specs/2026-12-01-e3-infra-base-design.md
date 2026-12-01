@@ -176,3 +176,18 @@ commitearlo. Si el usuario `melchort-cli` no tiene permisos de lectura suficient
   `main` y sin IAM sobre roles existentes. Se revisa en el Prowler posterior.
 - **Costo.** Standard cobra por transición; la saga de humo solo corre a mano. El budget cubre
   Step Functions y Lambda.
+- **Memoria de connector.** Tiene `mem_limit: 128m`; boto3 se importa de forma diferida y la
+  prueba en la EC2 usa un contenedor aparte. Cuando el Rol 3 lo use en el consumidor, medir y
+  ajustar el límite.
+- **IMDSv2 desde contenedores.** Con hop limit 1 un contenedor no llega al rol de la instancia;
+  hay que subirlo a 2 en la EC2 actual (cambio en producción, se confirma antes) y `recreate`
+  ya lo declara.
+
+## Notas de implementación (agregadas al planificar)
+
+- `recreate/` se organiza en archivos por área (`ec2.tf`, `ecr.tf`, `iam.tf`, `apigateway.tf`,
+  `frontend.tf`) en vez de módulos: no hay reutilización que los justifique.
+- `bootstrap` tiene dos variables solo para una cuenta limpia: `create_github_oidc_provider`
+  (en la del grupo el proveedor ya existe) y `attach_ec2_saga_policy` (el rol de la EC2 lo crea
+  `recreate`, que necesita el bucket de `bootstrap`).
+- `recreate` reutiliza `deploy/iam/ci-backend-*.json` y `deploy/ec2-setup.sh` como fuente única.
