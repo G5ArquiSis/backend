@@ -244,6 +244,21 @@ curl -i https://api.melchort.me/history     # 401, sin token
 curl -i https://api.melchort.me/history -H "Authorization: Bearer <token>"   # 200
 ```
 
+### 12. Infraestructura como código y saga (E3)
+
+Desde la E3 la infraestructura se describe con Terraform en [`infra/`](../infra/README.md):
+`bootstrap` (a mano), `live` (lo aplica el CI de `.github/workflows/infra.yml` al mergear a
+`main`) y `recreate` (lo existente, solo descrito). Lo de esta sección se hace una sola vez:
+
+1. Aplicar `infra/bootstrap` con un perfil administrador y cargar en GitHub las variables
+   `TF_STATE_BUCKET`, `TF_ROLE_ARN` y `BUDGET_EMAILS` (ver `infra/README.md`).
+2. Cargar el valor del secreto `energyshark/wallet-api-key` con `put-secret-value`.
+3. Subir el hop limit de IMDSv2 de la instancia a 2, para que los contenedores lleguen al rol de
+   la instancia:
+
+       aws ec2 modify-instance-metadata-options --instance-id <id> \
+         --http-tokens required --http-put-response-hop-limit 2
+
 ## Rollback
 
 **Automático.** `deploy/remote-deploy.sh` respalda la versión que está corriendo
