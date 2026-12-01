@@ -1,0 +1,33 @@
+{
+  "Comment": "Saga de humo: prueba el patron de callback de punta a punta",
+  "StartAt": "EsperarCallback",
+  "States": {
+    "EsperarCallback": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${lambda_arn}",
+        "Payload": {
+          "taskToken.$": "$$.Task.Token",
+          "input.$": "$"
+        }
+      },
+      "TimeoutSeconds": 300,
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "Fallo"
+        }
+      ],
+      "Next": "Listo"
+    },
+    "Listo": {
+      "Type": "Succeed"
+    },
+    "Fallo": {
+      "Type": "Fail",
+      "Error": "SmokeFallido",
+      "Cause": "Timeout o error esperando el callback"
+    }
+  }
+}

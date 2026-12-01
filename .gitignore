@@ -15,3 +15,14 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# Terraform: el estado vive en S3; nunca versionar estado ni variables con valores reales.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+infra/live/build/
+*.tfplan
+tfplan
