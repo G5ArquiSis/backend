@@ -97,6 +97,8 @@ async def process_reserved_bids(settings: Settings) -> None:
     no vuelve a reservar energía ni envía bid-accepted: eso ocurre al procesar
     swap-proposed. La reconciliación se ejecuta aunque no haya nuevos bids.
     """
+    if settings.saga_enabled:
+        return
     now = datetime.now(UTC)
 
     # Un evento puede haber llegado antes que la respuesta HTTP. Reprocesamos
