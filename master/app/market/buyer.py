@@ -133,6 +133,17 @@ async def _apply_bid_accepted(
     from app.wallet.correlation import register_swap_cycle
 
     await register_swap_cycle(session, swap_id, bid.cycle_id)
+    if settings.saga_enabled and bid.state == BID_PROPOSED:
+        from app.saga.integration import enqueue_start
+
+        await enqueue_start(
+            session,
+            idpk=message["idpk"],
+            bid_idpk=bid.idpk,
+            cycle_id=bid.cycle_id,
+            role="buyer",
+            settings=settings,
+        )
     return APPLIED
 
 
@@ -297,7 +308,8 @@ async def buyer_tick(
             wallet = (wallet_factory or _wallet_for(settings))()
             keys = jwks or cache_for(jwks_url(settings.wallet_base_url, settings.wallet_jwks_url))
             try:
-                await accept_proposed_swaps(session, now, wallet, keys)
+                if not settings.saga_enabled:
+                    await accept_proposed_swaps(session, now, wallet, keys)
                 await retry_or_expire_bids(session, now, settings)
                 await place_bids(session, now, settings)
             finally:

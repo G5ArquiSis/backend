@@ -112,9 +112,7 @@ def _parse_bid(message: dict[str, Any]) -> tuple[str, str, str, str, str, int]:
     return cycle_id, buyer_city, idpk, msg_id, offer_id, quantity
 
 
-async def _market_rules(
-    session: AsyncSession, cycle_id: str
-) -> tuple[Decimal, datetime]:
+async def _market_rules(session: AsyncSession, cycle_id: str) -> tuple[Decimal, datetime]:
     """Lee minBid y lastBidAt del status-statement inmutable de ese ciclo."""
     result = await session.execute(
         select(LedgerEvent.payload)
@@ -242,9 +240,7 @@ async def apply_bid_message(
         return APPLIED
 
     offer_result = await session.execute(
-        select(SellerOffer)
-        .where(SellerOffer.cycle_id == cycle_id)
-        .with_for_update()
+        select(SellerOffer).where(SellerOffer.cycle_id == cycle_id).with_for_update()
     )
     offer = offer_result.scalar_one_or_none()
 
@@ -305,6 +301,18 @@ async def apply_bid_message(
     bid.reserved_at = now
     offer.remaining = available - quantity
     offer.updated_at = now
+    if settings.saga_enabled:
+        from app.saga.integration import enqueue_start
+
+        await session.flush()
+        await enqueue_start(
+            session,
+            idpk=bid.idpk,
+            bid_idpk=bid.idpk,
+            cycle_id=bid.cycle_id,
+            role="seller",
+            settings=settings,
+        )
     return APPLIED
 
 
@@ -340,9 +348,7 @@ async def arbitrate_pending_bids(
 
     for cycle_id, offer_id in groups:
         offer_result = await session.execute(
-            select(SellerOffer)
-            .where(SellerOffer.cycle_id == cycle_id)
-            .with_for_update()
+            select(SellerOffer).where(SellerOffer.cycle_id == cycle_id).with_for_update()
         )
         offer = offer_result.scalar_one_or_none()
 
@@ -454,6 +460,18 @@ async def arbitrate_pending_bids(
                     bid.reserved_at = now
                     offer.remaining = available - bid.quantity
                     offer.updated_at = now
+                    if settings.saga_enabled:
+                        from app.saga.integration import enqueue_start
+
+                        await session.flush()
+                        await enqueue_start(
+                            session,
+                            idpk=bid.idpk,
+                            bid_idpk=bid.idpk,
+                            cycle_id=bid.cycle_id,
+                            role="seller",
+                            settings=settings,
+                        )
             processed += 1
 
     await session.flush()
