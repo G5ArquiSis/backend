@@ -259,6 +259,23 @@ Desde la E3 la infraestructura se describe con Terraform en [`infra/`](../infra/
        aws ec2 modify-instance-metadata-options --instance-id <id> \
          --http-tokens required --http-put-response-hop-limit 2
 
+#### Alertas en New Relic (E3)
+
+`infra/live/newrelic.tf` crea la política "EnergyShark E3", sus condiciones, los destinos
+(correo y webhook a `/internal/alerts`) y el workflow, además de la integración AWS. Necesita en
+GitHub el secreto `NEW_RELIC_API_KEY` (User key), el secreto `ALERTS_WEBHOOK_TOKEN` y la variable
+`NEW_RELIC_ACCOUNT_ID`; el rol `energyshark-newrelic-integration` viene de `bootstrap`, que se
+aplica a mano antes del merge.
+
+Paso manual posterior al primer apply: borrar la condición "Connector no late" de la política
+"EnergyShark E2", porque "Connector desconectado" de la política nueva la reemplaza (si no, el
+mismo fallo avisa dos veces).
+
+#### Saga
+
+`saga_enabled` vale `false` por defecto; con `true` el CI construye el layer de dependencias
+(`saga/requirements.txt`) y `live` crea las Lambdas y las máquinas de la saga.
+
 ## Rollback
 
 **Automático.** `deploy/remote-deploy.sh` respalda la versión que está corriendo

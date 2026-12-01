@@ -11,6 +11,10 @@ reportan a la misma cuenta:
 `connector` no lleva APM: no atiende requests HTTP. Su actividad se ve como requests
 `POST /events` en `master` y como contenedor en el agente de infraestructura.
 
+> **E3:** las alertas de la E3 (wallet lenta, consumidor, ledger, saga y outbox; ver
+> [`alertas.md`](alertas.md)) viven en la política "EnergyShark E3", gestionada por Terraform en
+> `infra/live/newrelic.tf`. Las de la E2 de más abajo siguen en la política "EnergyShark E2".
+
 ## Cómo está instalado
 
 **APM.** El paquete `newrelic` está en [`master/requirements.txt`](../master/requirements.txt).

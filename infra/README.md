@@ -6,7 +6,7 @@ Terraform ≥ 1.10, región `us-east-2`. Tres stacks con estados separados en el
 | Stack | Qué contiene | Quién lo aplica |
 |---|---|---|
 | `bootstrap/` | Bucket del estado, rol `energyshark-ci-terraform` (OIDC, solo `main`), permissions boundary `energyshark-boundary`, política `energyshark-ec2-saga` del rol de la EC2 | A mano, con un perfil administrador |
-| `live/` | Todo lo nuevo de la E3: secreto de la wallet (sin valor), budget de Step Functions + Lambda, saga de humo; después, las máquinas reales | El CI (`.github/workflows/infra.yml`) al mergear a `main` |
+| `live/` | Todo lo nuevo de la E3: secreto de la wallet (sin valor), budget de Step Functions + Lambda, saga de humo, alertas en New Relic; después, las máquinas reales | El CI (`.github/workflows/infra.yml`) al mergear a `main` |
 | `recreate/` | EC2, SG, ECR, IAM, API Gateway y frontend creados a mano en la E1/E2 | Nadie en esta cuenta: el CI solo lo valida. Sirve para recrear todo en una cuenta limpia |
 
 ## Reglas
@@ -37,6 +37,26 @@ Terraform ≥ 1.10, región `us-east-2`. Tres stacks con estados separados en el
 | `TF_STATE_BUCKET` | salida `state_bucket` de `bootstrap` |
 | `TF_ROLE_ARN` | salida `ci_role_arn` de `bootstrap` |
 | `BUDGET_EMAILS` | lista JSON, por ejemplo `["a@x.cl","b@x.cl"]` |
+| `NEW_RELIC_ACCOUNT_ID` | ID numérico de la cuenta de New Relic |
+
+Secretos (Actions → Secrets): `NEW_RELIC_API_KEY` (User key de New Relic, no la license key) y
+`ALERTS_WEBHOOK_TOKEN` (el mismo token Bearer que valida `/internal/alerts` en master).
+
+## New Relic (alertas de la E3)
+
+`live/newrelic.tf` gestiona la integración AWS de New Relic (métricas de Lambda y Step Functions
+por polling), la política "EnergyShark E3" con sus condiciones (la especificación está en
+`docs/alertas.md`), los destinos (correo del grupo y webhook al feed del panel), sus canales y el
+workflow que los une. El rol `energyshark-newrelic-integration` que New Relic asume sale de
+`bootstrap`: **hay que aplicar `bootstrap` antes del merge**, o el link de la cuenta falla. En
+PR, `validar` corre con una `NEW_RELIC_API_KEY` ficticia (el provider la exige hasta para validar).
+
+## Encender la saga
+
+La saga (máquinas de estado y Lambdas) está apagada: `saga_enabled` vale `false` por defecto. Para
+encenderla, poner `saga_enabled = true` en `live` (por ejemplo con `TF_VAR_saga_enabled=true` en
+el job) con `saga/` y `saga/requirements.txt` ya mergeados. El CI construye el layer de
+dependencias en `infra/live/build/layer/python` antes del `init`.
 
 ## Recrear desde una cuenta limpia
 
