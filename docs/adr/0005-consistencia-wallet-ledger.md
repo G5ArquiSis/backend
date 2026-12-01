@@ -70,3 +70,35 @@ Fuente: wallet. Estímulo: swap-settled duplicado, trade-recorded anterior al
 settled, y 202 perdido. Ambiente: operación normal. Artefacto: aplicación de
 eventos y ledger. Respuesta: aplicar cada evento una vez, tolerar desorden y
 reconciliar. Medida: saldo al cierre igual a GET /balance o delta explicado.
+
+## Post-mortem (después de la demo)
+
+### Qué prometía el escenario
+
+El escenario combinaba tres estímulos de la wallet, un `swap-settled` duplicado, un `trade-recorded` que llega antes que su `swap-settled` y un 202 cuya respuesta se pierde. La respuesta prometida era aplicar cada evento una sola vez, tolerar el desorden y reconciliar, y la medida era que el saldo al cierre fuera igual al de `GET /balance` o que la diferencia quedara explicada.
+
+### Qué pasó en la E2
+
+Según `docs/gates-e2.md`, al 6 de noviembre `MARKET_ENABLED` y `WALLET_ENABLED` seguían apagados en producción, así que lo que sigue se apoya sobre todo en el código y sus pruebas, y la tabla de evidencia muestra lo que alcanzó a correr con datos reales. La parte de los eventos funcionó como se diseñó. `wallet_events` tiene `UNIQUE(idpk)` y un evento repetido queda en `message_log` como duplicado sin volver a aplicarse. Los saldos se toman de `balancesAfter` solo cuando el evento es más reciente que el snapshot guardado, con un desempate fijo cuando dos timestamps coinciden. La prueba `test_permutations_duplicates_and_cycleless_events` aplica los tres eventos de un swap dos veces cada uno, en cinco órdenes aleatorios, y siempre termina con el mismo saldo y tres eventos aplicados. Para el 202 perdido, el cliente de la wallet reintenta con la misma `Idempotency-Key` y `reconcile_pending_swap_proposals` asocia un `swap-proposed` que llegó antes que la respuesta HTTP. La reconciliación corre cada 180 segundos y una vez por cierre, protegida con un advisory lock para que solo una réplica llame a la wallet.
+
+Donde la decisión quedó corta fue en la segunda mitad de la medida. `reconcile` guarda en `wallet_reconciliations` el saldo local anterior, el oficial y la diferencia, y después copia el oficial sobre el snapshot local. Con eso el saldo queda igual al de `GET /balance` por construcción, así que esa parte de la medida se cumple siempre y no dice mucho. Lo que importa es la diferencia antes de copiar, y ahí el sistema la deja visible (aparece en el detalle de cada ciclo) pero no la explica. Nada relaciona un delta con su causa, sea un evento perdido, una multa (`penalty`), un `adjustment` o un evento que todavía no llega. El campo `entries_imported` cuenta los asientos nuevos de `/statement` en esa misma pasada y sirve de pista, pero no de explicación.
+
+Hubo además dos efectos que no se vieron al escribir el ADR. El primero es el orden entre la reconciliación del cierre y el reporte. Ambas se disparan desde `/outbox/claim`, pero el reporte se arma dentro de la petición (`run_due_work`) y la reconciliación corre como tarea de fondo después de responder. En el retiro en que vence `report_due_at`, el `negotiation-report` sale con el snapshot local y la reconciliación llega después. Si esta cambia los saldos, `_correct_stale_reports` manda un segundo reporte con otro `idpk` antes de `validUntil`. El reporte final queda bien, pero cuesta mensajes extra y depende de que el ciclo siga abierto. El segundo efecto es que cada reconciliación vuelve a leer `/statement` completo desde el principio, con un techo de 100 páginas de 100 asientos. El costo crece con el historial, y si la wallet devuelve el historial completo, cuando este pase ese techo la reconciliación va a fallar siempre sin corregir nada.
+
+### Evidencia
+
+Los valores salen de `scripts/evidencia_postmortems.sql` corrido contra la base de producción con el periodo de operación de la E2. Los asientos de AD5.6 son los que la wallet devolvió en `GET /statement`.
+
+| Medida | Consulta | Valor en la E2 |
+|---|---|---|
+| Eventos de la wallet aplicados, por tipo | AD5.1 | _por completar_ |
+| Eventos repetidos que llegaron y no se aplicaron de nuevo | AD5.2 | _por completar_ |
+| Swaps con `trade-recorded` recibido antes que `swap-settled` | AD5.3 | _por completar_ |
+| Conciliaciones del cierre con diferencia distinta de cero, sobre el total | AD5.4 | _por completar_ |
+| Detalle de cada diferencia del cierre y su explicación | AD5.5 | _por completar_ |
+| Asientos de `/statement` por tipo (`swap`, `transfer`, `penalty`, `adjustment`) | AD5.6 | _por completar_ |
+| Ciclos que debían reporte, con reporte enviado sin error, corregido por un cambio de saldo y reenviado tras `REPORT_TOO_EARLY` | AD5.7 | _por completar_ |
+
+### Qué cambiaríamos
+
+Se mantendría la idempotencia por `idpk` y el uso de `balancesAfter`, que resolvieron los duplicados y el desorden sin lógica especial por tipo de evento. Lo que cambiaría es que la reconciliación explique su propia diferencia. Al importar `/statement`, se sumarían por activo los asientos nuevos que no tienen un evento aplicado en `wallet_events` (multas, ajustes, transferencias de la central) y se guardaría como "delta explicado". Lo que sobre sería el "delta sin explicar", que es el único número que debería alertar. En la E3 esta señal ya existe como evento `LedgerReconciliation` y alimenta la alerta de ledger desviado al cierre (I5, `docs/alertas.md`), con su entrada en el runbook. También se invertiría el orden del cierre, de modo que el reporte espere a que la reconciliación del ciclo termine (o se arme con su resultado) en vez de corregirse después, y se leería `/statement` filtrado por `cycleId`, que el cliente de la wallet ya permite, en vez de leerlo entero cada vez. Con la saga de la E3 la aplicación de eventos sigue igual y además reanuda la ejecución que esperaba ese evento, así que un delta sin explicar al cierre pasa a ser también la señal de que alguna ejecución quedó esperando un evento que nunca llegó.
