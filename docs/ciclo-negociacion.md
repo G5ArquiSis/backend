@@ -271,3 +271,12 @@ sudo docker logs -f energyshark-e1-connector-1     # debe decir "Escuchando la c
   y D. Cuando entren, este documento se actualiza con su flujo.
 - El nombre de la tabla de RF05 es `message_log`, con una columna de categoría. El ADR de AD2 la
   llamaba `duplicate_messages`; se generalizó para guardar también descartados y NACK.
+  
+
+## E3: interfaces internas de saga
+
+- Reservar adopta la reserva de AD4 existente (no descuenta dos veces).
+- Compensar restaura solo después de tener la evidencia terminal; no aplica ledger.
+- Los endpoints `/internal/saga/*` son privados, como el resto de `/internal`.
+- Se debe implementar `/internal/saga/tokens` y confirmar persistencia
+antes del HTTP wallet. 
