@@ -120,7 +120,10 @@ def main() -> None:
         market_thread = threading.Thread(
             target=consume_forever,
             args=("mercado", settings.city_identity, settings.city_broker_password, settings),
-            kwargs={"serve": lambda channel: serve_market_queue(channel, master, settings)},
+            kwargs={
+                "serve": lambda channel: serve_market_queue(channel, master, settings),
+                "report": lambda connected: master.report_transport("market", connected),
+            },
             daemon=True,
         )
         market_thread.start()
@@ -132,6 +135,7 @@ def main() -> None:
         settings.city_broker_password,
         settings,
         serve=lambda channel: serve_city_queue(channel, master, settings),
+        report=lambda connected: master.report_transport("city", connected),
     )
 
 
@@ -141,6 +145,7 @@ def consume_forever(
     password: str,
     settings: Settings,
     serve: Callable[[BlockingChannel], None],
+    report: Callable[[bool], None] | None = None,
 ) -> None:
     """Mantiene una conexión al broker y la vuelve a abrir cada vez que se cae."""
     delay = settings.reconnect_initial_delay_seconds
@@ -149,6 +154,8 @@ def consume_forever(
         started = time.monotonic()
         try:
             connection = pika.BlockingConnection(_connection_parameters(user, password, settings))
+            if report:
+                report(True)
             logger.info("[%s] conectado al broker como %s", name, user)
             serve(connection.channel())
         except AMQPError as error:
@@ -158,6 +165,8 @@ def consume_forever(
         except Exception:
             logger.exception("[%s] error inesperado en el consumo", name)
         finally:
+            if report:
+                report(False)
             _close_quietly(connection)
 
         if time.monotonic() - started >= _STABLE_SECONDS:
@@ -182,6 +191,7 @@ def serve_city_queue(channel: BlockingChannel, master: MasterClient, settings: S
     request_limiter = SlidingWindowRateLimiter(settings.request_ops_per_minute)
 
     last_poll = float("-inf")
+    last_transport = float("-inf")
     for method, properties, body in channel.consume(queue, inactivity_timeout=_IDLE_SECONDS):
         if method is not None:
             handle_city_delivery(
@@ -190,6 +200,11 @@ def serve_city_queue(channel: BlockingChannel, master: MasterClient, settings: S
 
         record_heartbeat("ciudad")
         now = time.monotonic()
+        if now - last_transport >= 10:
+            last_transport = now
+            reporter = getattr(master, "report_transport", None)
+            if reporter:
+                reporter("city", True)
         if now - last_poll >= settings.outbox_poll_seconds:
             last_poll = now
             publish_pending(channel, master, settings, market_limiter, request_limiter)
@@ -314,7 +329,15 @@ def process_city_message(
         )
         return
 
-    logger.info("type=%s msgId=%s -> %s", message["type"], message["msgId"], outcome)
+    logger.info(
+        "type=%s msgId=%s cycleId=%s swapId=%s idpk=%s -> %s",
+        message["type"],
+        message["msgId"],
+        message.get("cycleId"),
+        message.get("data", {}).get("swapId"),
+        message.get("idpk"),
+        outcome,
+    )
 
     # Respuesta de ACK de recepción solo para mensajes que no están en TYPES_WITHOUT_ACK
     if message["type"] not in TYPES_WITHOUT_ACK:
@@ -348,10 +371,17 @@ def serve_market_queue(channel: BlockingChannel, master: MasterClient, settings:
     channel.basic_qos(prefetch_count=50)
     logger.info("Escuchando el feed de mercado en la cola %s", queue)
 
+    last_transport = float("-inf")
     for method, _properties, body in channel.consume(queue, inactivity_timeout=_IDLE_SECONDS):
         if method is not None:
             handle_market_delivery(channel, method.delivery_tag, body, master, settings)
         record_heartbeat("mercado")
+        now = time.monotonic()
+        if now - last_transport >= 10:
+            last_transport = now
+            reporter = getattr(master, "report_transport", None)
+            if reporter:
+                reporter("market", True)
 
 
 def handle_market_delivery(
@@ -421,6 +451,18 @@ def publish_pending(
             item.get("routing_key") or item.get("routingKey") or settings.central_routing_key
         )
 
+        if msg_type == "start-execution":
+            try:
+                master.iniciar_saga(item["id"])
+            except MasterUnavailableError:
+                logger.warning(
+                    "saga-start pendiente cycleId=%s swapId=%s idpk=%s",
+                    payload.get("cycleId"),
+                    payload.get("data", {}).get("input", {}).get("swapId"),
+                    payload.get("idpk"),
+                )
+            continue
+
         # 1. Límite de operaciones de mercado (máx 60/min)
         if (
             msg_type in ("offer", "offer-updated", "offer-withdrawn")
@@ -439,6 +481,12 @@ def publish_pending(
             continue
 
         try:
+            logger.info(
+                "outbox-publish cycleId=%s swapId=%s idpk=%s",
+                payload.get("cycleId"),
+                payload.get("data", {}).get("swapId"),
+                payload.get("idpk"),
+            )
             publish_message(channel, exchange, routing_key, payload, settings)
             master.confirmar_envio(item["id"])
         except (UnroutableError, NackError) as error:
@@ -486,11 +534,14 @@ def publish_message(
         mandatory=True,
     )
     logger.info(
-        "Publicado en %s (rk=%s) type=%s msgId=%s",
+        "Publicado en %s (rk=%s) type=%s msgId=%s cycleId=%s swapId=%s idpk=%s",
         exchange,
         routing_key,
         payload.get("type"),
         payload.get("msgId"),
+        payload.get("cycleId"),
+        payload.get("data", {}).get("swapId"),
+        payload.get("idpk"),
     )
 
 

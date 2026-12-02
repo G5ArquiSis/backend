@@ -5,9 +5,10 @@ connector llega directo por la red de Docker.
 """
 
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import metrics
@@ -48,6 +49,30 @@ async def receive_message(
         metrics.record_inbound_message(message, "malformed", now)
         raise HTTPException(status_code=422, detail=str(error)) from error
 
+    # AD5 ya confirmó su transacción. El callback se entrega desde una sesión propia.
+    if settings.saga_enabled:
+        from app.saga.callbacks import match_pending
+
+        await match_pending(session)
+        await session.commit()
+    from app.saga.transport import record_transport
+
+    feed = (
+        "market"
+        if message.get("type") in ("offer", "offer-updated", "offer-withdrawn", "market-closed")
+        else "city"
+    )
+    await record_transport(session, feed, now, processed=True)
+    await session.commit()
+    import logging
+
+    logging.getLogger(__name__).info(
+        "inbound cycleId=%s swapId=%s idpk=%s outcome=%s",
+        message.get("cycleId"),
+        message.get("data", {}).get("swapId"),
+        message.get("idpk"),
+        outcome,
+    )
     metrics.record_inbound_message(message, outcome, now)
     return ApplyResult(outcome=outcome)
 
@@ -65,10 +90,13 @@ async def claim_pending_messages(
     from app.market.bids import process_pending_bids
     from app.market.buyer import buyer_tick
     from app.market.swaps import process_reserved_bids
-    from app.wallet.scheduler import reconcile_due
 
     # Primero se arbitran los bids agrupados; luego C4 propone los swaps que
     # hayan quedado reservados en la misma consulta de outbox.
+    from app.saga.callbacks import dispatch_callbacks
+    from app.wallet.scheduler import reconcile_due
+
+    background_tasks.add_task(dispatch_callbacks, settings)
     background_tasks.add_task(process_pending_bids, settings)
     background_tasks.add_task(process_reserved_bids, settings)
     background_tasks.add_task(reconcile_due, settings)
@@ -129,3 +157,24 @@ async def reconcile_wallet(session: SessionDependency, settings: SettingsDepende
 
     async with WalletClient(settings.wallet_base_url, settings.wallet_api_key) as wallet:
         return await reconcile(session, wallet)
+
+
+class TransportIn(BaseModel):
+    feed: Literal["city", "market", "observer"]
+    connected: bool
+
+
+@router.post("/transport-state")
+async def transport_state(data: TransportIn, session: SessionDependency):
+    from app.saga.transport import record_transport
+
+    await record_transport(session, data.feed, datetime.now(UTC), connected=data.connected)
+    await session.commit()
+    return {"status": "recorded"}
+
+
+@router.get("/transport-state")
+async def read_transport_state(session: SessionDependency):
+    from app.saga.transport import transport_signals
+
+    return await transport_signals(session, datetime.now(UTC))

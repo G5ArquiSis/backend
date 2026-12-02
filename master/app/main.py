@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from app.database import create_schema, engine
 from app.migrations import run_migrations
 from app.routers import experiments, health, history, internal, market, negotiations, strategy
+from app.saga import callbacks as _callbacks  # noqa: F401
+from app.saga import transport as _transport  # noqa: F401
 from app.saga.router import router as saga_router
 
 
