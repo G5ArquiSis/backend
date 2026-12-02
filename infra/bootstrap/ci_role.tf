@@ -41,9 +41,8 @@ resource "aws_iam_role_policy" "ci_terraform" {
         ]
       },
       {
-        # Terraform valida la definicion ASL antes de crear la maquina; la accion se evalua
-        # contra stateMachine:* (aun no existe el ARN), asi que no admite restriccion por nombre.
-        Sid      = "ValidarDefiniciones"
+        # La validación ocurre antes de conocer el ARN de la máquina y requiere Resource "*".
+        Sid      = "StepFunctionsValidarDefinicion"
         Effect   = "Allow"
         Action   = "states:ValidateStateMachineDefinition"
         Resource = "*"
