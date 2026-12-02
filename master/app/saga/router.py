@@ -4,17 +4,37 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.database import get_session
+from app.feed.auth import bearer_token, token_matches
 from app.saga import repository as repo
 
-router = APIRouter(prefix="/internal/saga", tags=["saga-internal"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 Config = Annotated[Settings, Depends(get_settings)]
+
+
+async def require_saga_token(request: Request, settings: Config) -> None:
+    """ADR 0010: Nginx expone /internal/saga/ a la Lambda; el token compartido la protege.
+
+    Corre antes de validar el cuerpo. Connector, que llama por la red de Docker, manda el mismo.
+    """
+    if not settings.saga_internal_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Saga sin configurar (SAGA_INTERNAL_TOKEN)",
+        )
+    presented = bearer_token(request.headers.get("authorization"))
+    if not token_matches(settings.saga_internal_token, presented):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token inválido")
+
+
+router = APIRouter(
+    prefix="/internal/saga", tags=["saga-internal"], dependencies=[Depends(require_saga_token)]
+)
 
 
 class Command(BaseModel):

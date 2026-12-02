@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     # Token que New Relic manda en `Authorization: Bearer` a POST /internal/alerts. Es un
     # secreto. Vacío, el endpoint responde 503: nunca queda abierto sin token.
     alerts_webhook_token: str | None = None
+    # Token bearer de /internal/saga/* (ADR 0010). Lo mandan la Lambda de la saga y connector.
+    # Es un secreto. Vacío, esas rutas responden 503: nunca quedan abiertas sin token.
+    saga_internal_token: str | None = None
 
     # El .env es compartido por los tres containers, así que las variables del
     # broker llegan acá aunque master no las use.

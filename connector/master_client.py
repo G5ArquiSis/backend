@@ -36,6 +36,7 @@ class MasterClient:
         # MASTER_EVENTS_URL apunta a /events; el resto de los endpoints cuelga de la misma base.
         self._base_url = self._events_url.rstrip("/").removesuffix("/events")
         self._client = httpx.Client(timeout=settings.master_http_timeout_seconds)
+        self._saga_token = settings.saga_internal_token
 
     def publish_event(self, event: DemandEventMessage) -> None:
         """POSTea un demand-set de la E0 y retorna solo si master confirmó haberlo guardado.
@@ -101,7 +102,9 @@ class MasterClient:
             logger.warning("No se pudo registrar estado de transporte feed=%s", feed)
 
     def iniciar_saga(self, message_id: int) -> None:
-        self._post(f"{self._base_url}/internal/saga/start/{message_id}", None)
+        # /internal/saga/* exige el token compartido con la Lambda (ADR 0010).
+        headers = {"Authorization": f"Bearer {self._saga_token}"} if self._saga_token else None
+        self._post(f"{self._base_url}/internal/saga/start/{message_id}", None, headers=headers)
 
     def confirmar_envio(self, message_id: int) -> None:
         """Avisa a master que el mensaje ya se publicó, para que deje de ofrecerlo."""
@@ -111,9 +114,11 @@ class MasterClient:
         """Cierra el pool de conexiones HTTP."""
         self._client.close()
 
-    def _post(self, url: str, body: Any, rejects: bool = False) -> httpx.Response:
+    def _post(
+        self, url: str, body: Any, rejects: bool = False, headers: dict[str, str] | None = None
+    ) -> httpx.Response:
         try:
-            response = self._client.post(url, json=body)
+            response = self._client.post(url, json=body, headers=headers)
         except httpx.HTTPError as exc:
             raise MasterUnavailableError(str(exc)) from exc
 

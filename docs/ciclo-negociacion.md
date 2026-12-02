@@ -278,9 +278,10 @@ Contrato versionado: [saga-contract-v1.md](saga-contract-v1.md). Tareas Python e
 `app/saga/tasks.py`; runtime Lambda en `app/saga/lambda_handler.py`.
 Reservar adopta la reserva de AD4 existente (no descuenta dos veces).
 Compensar restaura solo después de evidencia terminal; no aplica ledger.
-Los endpoints `/internal/saga/*` son privados, como el resto de `/internal`.
+Los endpoints `/internal/saga/*` exigen `Authorization: Bearer <SAGA_INTERNAL_TOKEN>` (ADR 0010):
+Nginx los expone por HTTPS a la Lambda de la saga y connector manda el mismo token por Docker.
 Tokens: el rol 3 implementa `/internal/saga/tokens` y debe confirmar persistencia
-antes del HTTP wallet. El rol 1 concede conectividad privada Lambda → master.
+antes del HTTP wallet. La conectividad Lambda → master la resuelve el ADR 0010.
 Con SAGA_ENABLED=false se mantiene E2; no activar hasta tener relay y callbacks.
 
 ## E3 ROL3 — publicación y callbacks

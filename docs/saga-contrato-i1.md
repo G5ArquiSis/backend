@@ -12,16 +12,18 @@
   `routers`) y el wrapper `infra/live/lambda/saga_handler.py`; las dependencias van en el layer
   `energyshark-saga-deps` (httpx y PyJWT con cryptography, `infra/live/saga-layer-requirements.txt`).
   `scripts/build_saga_lambda.sh` arma ambos antes del `apply` (lo corre el CI).
-- **Wrapper** (`saga_handler.py`, del lado de infra; no toca el código del Rol 2): en el cold start
-  lee el valor de `energyshark/wallet-api-key` con `WALLET_API_KEY_SECRET_ARN`, lo expone como
-  `WALLET_API_KEY` y delega en `app.saga.lambda_handler.handler`. Además aplana el evento del ASL
+- **Wrapper** (`saga_handler.py`, del lado de infra): en el cold start
+  lee el valor de `energyshark/wallet-api-key` con `WALLET_API_KEY_SECRET_ARN` y lo expone como
+  `WALLET_API_KEY`; igual con `energyshark/saga-internal-token`
+  (`SAGA_INTERNAL_TOKEN_SECRET_ARN` -> `SAGA_MASTER_TOKEN`). Luego delega en
+  `app.saga.lambda_handler.handler`. Además aplana el evento del ASL
   (ver "Evento").
 - **Dos máquinas Standard**: `energyshark-saga-vendedor` y `energyshark-saga-comprador`
   (`infra/live/asl/saga-*.asl.json`, ARN de la Lambda por `templatefile`). Logging a CloudWatch
   (`level = ERROR`, sin datos de ejecución, para no escribir tokens en los logs).
 - Todo detrás de `saga_enabled` (`false` por defecto). Los secretos `energyshark/saga-internal-token`
-  y `energyshark/broker-city` siguen existiendo como contenedores vacíos, **sin uso** (el código del
-  Rol 2 no los lee); se conservan por si la solución de conectividad (abajo) necesita un token.
+  y `energyshark/broker-city`: el primero guarda el token bearer de master (ADR 0010, ver
+  "Conectividad Lambda -> master"); `broker-city` sigue siendo un contenedor vacío, sin uso.
 
 ### Variables de entorno de la Lambda (las define Terraform)
 
@@ -31,10 +33,23 @@
 | `SAGA_MASTER_URL` | variable Terraform `saga_master_url` (base de `/internal/saga/`) | `app.saga.lambda_handler` |
 | `WALLET_API_KEY_SECRET_ARN` | ARN del secreto `energyshark/wallet-api-key` | el wrapper |
 | `WALLET_API_KEY` | la fija el wrapper en runtime (nunca en la configuración) | `app.saga.lambda_handler` |
+| `SAGA_INTERNAL_TOKEN_SECRET_ARN` | ARN del secreto `energyshark/saga-internal-token` | el wrapper |
+| `SAGA_MASTER_TOKEN` | la fija el wrapper en runtime; va como `Authorization: Bearer` a master | `app.saga.lambda_handler` |
 
 El rol de la Lambda (`energyshark-saga-tareas-lambda`, con el boundary `energyshark-boundary`) solo
-puede escribir sus logs y hacer `secretsmanager:GetSecretValue` sobre el secreto de la wallet.
-`SAGA_MASTER_URL` es solo de la Lambda: no va en el `.env` de la EC2.
+puede escribir sus logs y hacer `secretsmanager:GetSecretValue` sobre los secretos de la wallet y
+del token de master. `SAGA_MASTER_URL` es solo de la Lambda: no va en el `.env` de la EC2; lo que
+sí va en ese `.env` es `SAGA_INTERNAL_TOKEN` (mismo valor que el secreto).
+
+### Conectividad Lambda -> master (resuelta por ADR 0010)
+
+La Lambda llama a `https://melchort.me/internal/saga/*` (`saga_master_url`). Nginx
+(`energyshark-tls.conf`) expone solo ese prefijo con `location ^~ /internal/saga/`, que gana a
+`location /internal/` (404). Master exige `Authorization: Bearer <SAGA_INTERNAL_TOKEN>` en todo el
+router: sin token o con uno distinto responde 401, y si `SAGA_INTERNAL_TOKEN` está vacío en master
+responde 503. Connector, que llama a `POST /internal/saga/start/{id}` por la red de Docker, manda
+el mismo token (misma variable del `.env` compartido). El archivo sin TLS (`energyshark.conf`) no
+expone la ruta. Cómo cargar el token: `infra/README.md`, "Encender la saga".
 
 ## Evento y tareas
 
@@ -125,17 +140,10 @@ de una Lambda deciden por sí solos (ADR 0007).
 
 ## Pendientes (requieren Rol 2, Rol 3 o bootstrap)
 
-1. **Conectividad Lambda -> master (sin resolver, bloquea `saga_enabled = true`).** Los
-   `/internal/saga/*` no son públicos tras Nginx y la Lambda corre fuera de la VPC. Opciones: poner
-   la Lambda en la VPC de la EC2 (necesita subnets, security group y salida a la wallet por NAT o
-   endpoints; hoy el rol del CI no gestiona esos recursos y el costo del NAT debe medirse) o exponer
-   una ruta en Nginx (`/internal/saga/`) autenticada, por ejemplo con el secreto
-   `energyshark/saga-internal-token` ya reservado, lo que exigiría un cambio en master y en
-   `deploy/nginx`. Hasta decidirlo, `saga_master_url` apunta a `https://melchort.me/internal/saga`,
-   que hoy no responde a la Lambda.
-2. **`POST /internal/saga/tokens` no existe en `master/app/saga/router.py`** y `Proponer`/`Aceptar`
-   lo llaman antes de la wallet (hoy fallarían con 404/`HTTPStatusError`). Es del Rol 2/3
-   (`docs/ciclo-negociacion.md`, "E3: interfaces internas de saga").
+1. ~~Conectividad Lambda -> master~~ **Resuelta por ADR 0010** (Nginx `^~ /internal/saga/` + token
+   bearer; ver "Conectividad Lambda -> master"). Queda cargar el token antes de encender.
+2. ~~`POST /internal/saga/tokens`~~ ya existe en `master/app/saga/router.py` (relay y callbacks del
+   Rol 3).
 3. **Forma del callback (Rol 3).** `Proponer` debe reanudar con `SendTaskSuccess` cuya salida incluya
    `swapId` (el ASL lo sube a `$.swapId` para `Cancelar` y `Reconciliar`); si falta, el paso falla y
    se compensa. `Aceptar` acepta cualquier salida (se reconcilia igual). Un `SendTaskFailure` en
@@ -153,8 +161,13 @@ de una Lambda deciden por sí solos (ADR 0007).
 7. **Permisos del Rol 3:** el rol de la EC2 ya tiene `states:StartExecution` sobre
    `stateMachine:energyshark-*`, `DescribeExecution` y `SendTaskSuccess/Failure/Heartbeat`
    (`infra/bootstrap/ec2_saga.tf`, `attach_ec2_saga_policy = true`); no hace falta cambiar
-   `bootstrap`. El relay necesita en su `.env` `SAGA_VENDEDOR_ARN` y `SAGA_COMPRADOR_ARN` (salidas
-   de `live` con la saga encendida). El input de `start-execution` trae `machine = seller|buyer`
-   (el `role` del payload): el relay debe mapearlo a `vendedor`/`comprador`.
+   `bootstrap`. `SAGA_VENDEDOR_ARN` y `SAGA_COMPRADOR_ARN` (salidas de `live` con la saga
+   encendida) van en el `.env`, **pero el código mergeado todavía no las lee**: el relay del Rol 3
+   corre en master (`app.saga.relay.start_outbox`, llamado por connector vía
+   `POST /internal/saga/start/{id}`) y obtiene el adaptador con `SAGA_GATEWAY_FACTORY`
+   (`app/saga/gateway.py`, interfaz async con `machine = seller|buyer`), del que no existe una
+   implementación real; `connector/saga_gateway.py` (`Boto3SagaGateway`, síncrono y por ARN) no
+   está conectado a ese puerto. Falta el adaptador que traduzca `seller`/`buyer` a
+   `vendedor`/`comprador` (ARN) y use `AWS_REGION`; master tampoco incluye boto3.
 8. **Costo:** esta máquina hace unas 10 transiciones por swap sin contar reintentos (ADR 0007
    estimó 12); medir antes de encender, con el budget de `live/budget.tf`.

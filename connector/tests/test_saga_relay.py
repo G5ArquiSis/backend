@@ -1,5 +1,7 @@
 from unittest.mock import Mock
 
+import httpx
+
 import consumer
 from config import get_settings
 from master_client import MasterUnavailableError
@@ -31,3 +33,20 @@ def test_failed_start_is_not_marked_sent(monkeypatch):
     consumer.publish_pending(Mock(), master, get_settings())
     publish.assert_not_called()
     master.confirmar_envio.assert_not_called()
+
+
+def test_iniciar_saga_manda_el_token_bearer_de_master(master_with, monkeypatch):
+
+    monkeypatch.setenv("SAGA_INTERNAL_TOKEN", "token-de-prueba")
+    get_settings.cache_clear()
+    vistos = []
+
+    def handler(request):
+        vistos.append((request.url.path, request.headers.get("authorization")))
+        return httpx.Response(200, json={})
+
+    try:
+        master_with(handler).iniciar_saga(7)
+    finally:
+        get_settings.cache_clear()
+    assert vistos == [("/internal/saga/start/7", "Bearer token-de-prueba")]

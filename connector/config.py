@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     aws_region: str = "us-east-2"
     # ARN de la máquina de humo (salida smoke_state_machine_arn de infra/live). Solo pruebas.
     saga_smoke_arn: str = ""
+    # Token bearer de /internal/saga/* en master (ADR 0010); el mismo valor que usa la Lambda.
+    saga_internal_token: str = ""
 
     # Límites de tasa v3 (ventana deslizante de 60 segundos)
     market_ops_per_minute: int = 60
