@@ -7,7 +7,17 @@ from fastapi import FastAPI
 
 from app.database import create_schema, engine
 from app.migrations import run_migrations
-from app.routers import experiments, health, history, internal, market, negotiations, strategy
+from app.routers import (
+    alerts,
+    experiments,
+    feed,
+    health,
+    history,
+    internal,
+    market,
+    negotiations,
+    strategy,
+)
 from app.saga.router import router as saga_router
 
 
@@ -31,5 +41,6 @@ app.include_router(negotiations.router)
 app.include_router(strategy.router)
 app.include_router(market.router)
 app.include_router(experiments.router)
-
+app.include_router(feed.router)
+app.include_router(alerts.router)
 app.include_router(saga_router)
