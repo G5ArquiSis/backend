@@ -8,7 +8,7 @@
 | [spec.md](spec.md) — objetivo, alcance, roles y forma de trabajo de la E2 (y la spec de la E1) | RDOC02 | E |
 | [milestones.md](milestones.md) — tareas A0 a E7 con su estado real | RDOC02 | E, con todos |
 | [ai-logs/](ai-logs/) — tabla y un archivo por integrante | RDOC02 | Todos |
-| [adr/](adr/) — AD1, AD2, AD3 y AD5; AD4 y AD6 pendientes; post-mortems después de la demo | RDOC01 | A (AD1), B (AD2, AD5), C (AD4, AD6), D (AD3) |
+| [adr/](adr/) — AD1 a AD6, con los post-mortems de AD4, AD5 y AD6 (E3); la evidencia de producción sale de [`scripts/evidencia_postmortems.sql`](../scripts/evidencia_postmortems.sql) | RDOC01 | A (AD1), B (AD2, AD5), C (AD4, AD6), D (AD3); post-mortems, rol 4 de la E3 |
 | [arquitectura.md](arquitectura.md) — diagrama UML de componentes, cómo correr en local y tests | RDOC03 | E |
 | [comprador.md](comprador.md) — libro de ofertas, motor comprador, verificación del token y aceptación del swap | RF02, RF03, G04 | D |
 | [experimento-span.md](experimento-span.md) — informe del experimento de span | RF06, RDOC05 | D |
