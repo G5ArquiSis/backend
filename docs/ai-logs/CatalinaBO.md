@@ -64,4 +64,31 @@ Ejecución local de tests unitarios validación con linter (`ruff check .`) y pa
   * Se revisó y adaptó manualmente cada sugerencia para conservar la estructura del proyecto y cumplir con los nuevos requisitos de esta entrega.
   * El diseño de la arquitectura, la lógica de la wallet y los modelos de base de datos fueron definidos e implementados directamente según las especificaciones del enunciado.
 
-  
+
+## 2026-11-30 — Revisión y pruebas del rol B (Saga)
+
+* **Herramienta**: Asistente de IA (ChatGPT), modo codex y chat.
+
+* **Tarea**: Revisar si funcionan correctamente los avances que se hicieron para las funcionalidades de la Saga. Encontrar los errores de la lógica y corregirlos. Ejecutar pruebas para verificar el funcionamiento de las nuevas funcionalidades sin AWS aún.
+
+* **Prompts Relevantes:**:
+
+  * "Revisa los avances que ya tengo implementados para la Saga e identifica posibles errores en la lógica si los hubiese"
+  * "Implementa los tests correspondientes a las nuevas funcionalidades y ejecútalos para comprobar su funcionamiento"
+  * "Ayúdame a conectar la saga con la wallet"
+
+* **Qué produjo la IA:**:
+
+  * Revisión y ajustes faltantes en la integración de la Saga.
+  * Incorpora las pruebas para las nuevas funcionalidades.
+  * Definición del contrato para orquestar la saga en el sistema.
+
+**Verificación:**
+
+Ejecución local de tests unitarios (`pytest connector/tests/`), validación con linter (`ruff check .`) y paso exitoso de la suite en GitHub Actions.
+
+* **Correcciones del integrante**:
+
+  * Se revisaron y adaptaron manualmente las sugerencias entregadas por la IA para mantener la estructura del proyecto y cumplir con los requerimientos de la Entrega 3.
+  * Se verificó que los contratos definidos fueran consistentes con los requerimientos del enunciado y permitieran la integración con los demás roles del proyecto.
+
