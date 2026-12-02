@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     # Envíos totales de una misma operación antes de darla por expirada (ADR de AD3).
     negotiation_max_attempts: int = 3
     # Tras este tiempo sin confirmación de envío, un mensaje retirado vuelve a ofrecerse.
-    outbox_redelivery_seconds: int = 60
+    outbox_redelivery_seconds: int = 20
     # Petición directa del status-statement de un ciclo del que la central habló sin
     # mandarlo: margen antes de pedirlo, espera entre pedidos y tope de pedidos.
     statement_request_grace_seconds: int = 30

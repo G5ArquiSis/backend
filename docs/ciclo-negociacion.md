@@ -271,12 +271,24 @@ sudo docker logs -f energyshark-e1-connector-1     # debe decir "Escuchando la c
   y D. Cuando entren, este documento se actualiza con su flujo.
 - El nombre de la tabla de RF05 es `message_log`, con una columna de categoría. El ADR de AD2 la
   llamaba `duplicate_messages`; se generalizó para guardar también descartados y NACK.
-  
 
-## E3: interfaces internas de saga
+## E3: interfaces internas de saga (ROL2)
 
-- Reservar adopta la reserva de AD4 existente (no descuenta dos veces).
-- Compensar restaura solo después de tener la evidencia terminal; no aplica ledger.
-- Los endpoints `/internal/saga/*` son privados, como el resto de `/internal`.
-- Se debe implementar `/internal/saga/tokens` y confirmar persistencia
-antes del HTTP wallet. 
+Contrato versionado: [saga-contract-v1.md](saga-contract-v1.md). Tareas Python en
+`app/saga/tasks.py`; runtime Lambda en `app/saga/lambda_handler.py`.
+Reservar adopta la reserva de AD4 existente (no descuenta dos veces).
+Compensar restaura solo después de evidencia terminal; no aplica ledger.
+Los endpoints `/internal/saga/*` son privados, como el resto de `/internal`.
+Tokens: el rol 3 implementa `/internal/saga/tokens` y debe confirmar persistencia
+antes del HTTP wallet. El rol 1 concede conectividad privada Lambda → master.
+Con SAGA_ENABLED=false se mantiene E2; no activar hasta tener relay y callbacks.
+
+## E3 ROL3 — publicación y callbacks
+
+Ver ADR-0008 y saga-contract-v1.md. Connector intercepta start-execution y llama
+/internal/saga/start/{id}; master invoca SagaGateway y marca sent_at después de
+su respuesta. Para AMQP se conservan publisher confirms antes de confirmar envío.
+El consumidor aplica AD5 primero; luego registra/matchea callbacks pendientes.
+La outbox y saga_callbacks constituyen los registros durables, con leases y
+reintentos. Señales internas: /internal/saga/relay-signals, callback-signals y
+/internal/transport-state. No publicar task tokens en logs, New Relic ni SSE.

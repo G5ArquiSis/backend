@@ -1,4 +1,4 @@
-"""endpoints privados para tareas; no se exponen vía gateway público."""
+"""I3: endpoints privados para tareas; no se exponen vía gateway público."""
 
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -85,3 +85,51 @@ async def signals(session: Session):
 @router.post("/observation")
 async def observation(data: Command, session: Session):
     return await execute(session, repo.observation(session, data.model_dump(mode="json")))
+
+
+class TokenRegistration(BaseModel):
+    executionId: str = Field(min_length=1, max_length=64)
+    taskToken: str = Field(min_length=1, max_length=4096)
+    operationKey: str | None = None
+    swapId: str | None = None
+    expiresAt: str
+
+
+@router.post("/tokens")
+async def register_callback(data: TokenRegistration, session: Session):
+    from app.saga.callbacks import register_token
+
+    return await execute(session, register_token(session, data.model_dump()))
+
+
+@router.post("/start/{message_id}")
+async def start_execution(message_id: int, session: Session):
+    from app.saga.gateway import GatewayUnavailable
+    from app.saga.relay import start_outbox
+
+    try:
+        return await execute(session, start_outbox(session, message_id))
+    except GatewayUnavailable as error:
+        await session.rollback()
+        raise HTTPException(503, "SagaGateway no disponible") from error
+
+
+@router.get("/relay-signals")
+async def relay_signals(session: Session):
+    from app.saga.relay import outbox_signals
+
+    return await outbox_signals(session, datetime.now(UTC))
+
+
+@router.get("/callback-signals")
+async def callback_signals(session: Session):
+    from sqlalchemy import func, select
+
+    from app.saga.callbacks import SagaCallback
+
+    rows = (
+        await session.execute(
+            select(SagaCallback.status, func.count()).group_by(SagaCallback.status)
+        )
+    ).all()
+    return {"counts": dict(rows)}

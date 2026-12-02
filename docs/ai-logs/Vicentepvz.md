@@ -147,5 +147,33 @@
 - **Correcciones del integrante:** Ninguna requerida; implementación integral y verificada.
 - **Referencia:** Rama `feat/a7-a8-rf05-message-log`.
 
+## 2026-12-01 — ADR-0008 y auditoría de atomicidad del outbox (AD8 / RDOC03)
+- **Herramienta y modo:** Antigravity, Gemini 4 Hydrogen, agéntico.
+- **Tarea:** Documentar la arquitectura de publicación confiable y reanudación durable en el ADR-0008 (AD8 / RDOC03) y auditar los puntos de escritura atómica del outbox actual antes de subir los cambios de implementación del Rol 3.
+- **Prompts relevantes:**
+  > "Ayudame con este ADR, quiero que quede bien estructurado y que cumpla con todos los requerimientos del enunciado, ademas, ayudame a identificar los puntos de escritura atomica del outbox actual"
+- **Qué produjo la IA:**
+  - `docs/adr/0008-publicacion-outbox.md`: Formalización del escenario AD8, decisión de outbox transaccional con polling, `SKIP LOCKED` y entrega al menos una vez con deduplicación por `idpk` (`name=idpk` en Step Functions), alcance de mensajes dentro y fuera del outbox, y diseño de callbacks en PostgreSQL.
+  - `docs/auditoria-outbox-e3.md`: Tabla de auditoría de atomicidad verificando que `negotiation-report`, `offer`/`offer-updated`/`offer-withdrawn`, `start-execution`, `bid-accepted` y liberación de reserva se encolan en la misma transacción que su cambio de estado, junto con `confirm_delivery` en el relay.
+- **Verificación:** Revisión de consistencia contra los requisitos de AD8, RDOC03 y G04, y publicación en rama documental separada previa a la implementación siguiendo Gitflow.
+- **Correcciones del integrante:** Separación en rama previa `feature/e3-ad8-outbox` antes de la rama de código del Rol 3.
+- **Referencia:** Rama `feature/e3-ad8-outbox`.
+
+## 2026-12-01 — Relay de saga, callbacks durables, señales de transporte y ensayo de caos AD8 (Rol 3)
+- **Herramienta y modo:** Antigravity, Gemini 4 Hydrogen, agéntico.
+- **Tarea:** Integrar y documentar los componentes del Rol 3 en `backend` para el inicio durable de sagas desde outbox, almacenamiento y reanudación de task tokens tras AD5, señales de observabilidad del relay/transporte y pruebas de caos locales para AD8.
+- **Prompts relevantes:**
+  > "Ayudame con el inicio durable de sagas desde outbox, almacenamiento y reanudación de task tokens tras AD5, señales de observabilidad del relay/transporte y pruebas de caos locales para AD8"
+- **Qué produjo la IA:**
+  - `master/app/saga/gateway.py`: Puerto `SagaGateway` (interfaz I2 con `start`, `resume`, `fail`), `FakeSagaGateway` idempotente, excepciones `GatewayUnavailable`/`TokenClosed` y resolución configurable por `SAGA_GATEWAY_FACTORY`.
+  - `master/app/saga/relay.py`: Inicio idempotente `start_outbox` desde filas `start-execution` del outbox (validando `name == idpk` y confirmando `sent_at` solo tras respuesta) y métricas en `outbox_signals`.
+  - `master/app/saga/callbacks.py`: Tabla `saga_callbacks` (`SagaCallback`), registro durable de tokens (`register_token`), emparejamiento tras commit AD5 (`match_pending`) por `operation_key`/`swap_id`, y despacho durable con `SKIP LOCKED`, backoff y control de expiración.
+  - `master/app/saga/transport.py`: Tabla `transport_state` (`TransportState`), `record_transport` y `transport_signals` para registrar estado de conexión, latidos y último mensaje procesado por feed.
+  - `master/app/saga/router.py`, `master/app/routers/internal.py`, `master/app/config.py`, `master/app/main.py`: Endpoints privados `/internal/saga/tokens`, `/internal/saga/start/{message_id}`, `/internal/saga/relay-signals`, `/internal/saga/callback-signals` y `/internal/transport-state`, hooks post-commit/dispatch, logs correlacionables (`cycleId`, `swapId`, `idpk`) y ajuste de `outbox_redelivery_seconds = 20`.
+  - `connector/consumer.py` y `connector/master_client.py`: Intercepción de `start-execution` en el relay sin publicación AMQP, `confirm_delivery` en RabbitMQ, reporte de estado de transporte y trazabilidad en logs.
+  - `master/tests/test_saga_callbacks.py`, `connector/tests/test_saga_relay.py`, `scripts/chaos_outbox_e3.py`, `docs/ciclo-negociacion.md`, `docs/saga-contract-v1.md` y `docs/rol3-verificacion.md`: Pruebas unitarias, ensayo de caos AD8 y documentación de contratos/verificación.
+- **Verificación:** Documentación de la matriz de pruebas y resultados locales en `docs/rol3-verificacion.md`; preparación de la rama `feature/e3-role3-relay-callbacks` desde `main` con los archivos correspondientes al Rol 3.
+- **Correcciones del integrante:** Actualización del registro de uso de IA y organización de los cambios en la segunda rama según Gitflow.
+- **Referencia:** Rama `feature/e3-role3-relay-callbacks`.
 
 

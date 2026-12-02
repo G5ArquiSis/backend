@@ -92,6 +92,17 @@ class MasterClient:
         """
         return self._post(f"{self._base_url}/internal/outbox/claim", None).json()
 
+    def report_transport(self, feed: str, connected: bool) -> None:
+        try:
+            self._post(
+                f"{self._base_url}/internal/transport-state", {"feed": feed, "connected": connected}
+            )
+        except MasterUnavailableError:
+            logger.warning("No se pudo registrar estado de transporte feed=%s", feed)
+
+    def iniciar_saga(self, message_id: int) -> None:
+        self._post(f"{self._base_url}/internal/saga/start/{message_id}", None)
+
     def confirmar_envio(self, message_id: int) -> None:
         """Avisa a master que el mensaje ya se publicó, para que deje de ofrecerlo."""
         self._post(f"{self._base_url}/internal/outbox/{message_id}/sent", None)
