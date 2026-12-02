@@ -17,7 +17,7 @@ variable "saga_enabled" {
 variable "wallet_base_url" {
   description = "URL base de la wallet de la central, con /v1 (se pasa a la Lambda como WALLET_BASE_URL)."
   type        = string
-  default     = "https://wallet.iic2173.net"
+  default     = "https://wallet.iic2173.org/v1"
 }
 
 variable "saga_master_url" {
