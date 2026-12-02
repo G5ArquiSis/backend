@@ -147,3 +147,17 @@ ventana cerró: el ciclo queda sin reporte (`GET /cycles/{id}` con `reportSentAt
 `CycleClosed` llega con `reportSent` false. La condición de prueba debe abrir un incidente en
 ≤ 5 min. Mientras están abajo, sin `CycleClosed` ni claims, el dashboard muestra el reloj
 detenido. Borrar las condiciones de prueba al terminar.
+
+## Alertas de la E3 (RNF01)
+
+Las cinco alertas que pide la E3 (wallet lenta, consumidor detenido o atrasado, ledger desviado,
+saga atascada o fallando y outbox con atraso) están especificadas en [alertas.md](alertas.md),
+con su señal, condición NRQL, umbral, tiempo de detección y canal. Esa especificación es la
+interfaz I5 del reparto.
+
+Para ellas, master suma dos cosas a los eventos de arriba. `WalletCall` trae ahora `swapId`,
+`idpk` y `cycleId` cuando se conocen, para ir de una llamada lenta al swap y a su saga. Y el
+evento nuevo `LedgerReconciliation` sale en cada conciliación con `GET /balance`, con
+`atClose` en la del cierre del ciclo y `deviated` si el saldo local no coincidía. Dentro de una
+Lambda, donde no hay agente, los eventos salen como líneas JSON en el log y `WalletCall` además
+como la métrica `EnergyShark/WalletCallDuration` de CloudWatch (formato EMF).

@@ -43,6 +43,7 @@ def test_hook_de_la_wallet_registra_cada_intento(recorded) -> None:
                 "status": 502,
                 "outcome": "retryable",
                 "durationMs": 234.5,
+                "swapId": "abc",
             },
         ),
         (

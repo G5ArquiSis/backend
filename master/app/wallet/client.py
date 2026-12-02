@@ -161,7 +161,10 @@ class WalletClient:
 
             finally:
                 if self.hook:
-                    self.hook(method, path, status, time.monotonic() - start)
+                    # La Idempotency-Key es el idpk de la operación: correlaciona la llamada
+                    # con la saga y los logs (alerta "Wallet lenta", docs/alertas.md).
+                    with metrics.wallet_call_context(idpk=idempotency_key):
+                        self.hook(method, path, status, time.monotonic() - start)
             await asyncio.sleep(delay)
 
         raise RuntimeError("Reintentos agotados")

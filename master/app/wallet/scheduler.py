@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
+from app import metrics
 from app.database import _session_factory
 from app.models import CycleLedger, LedgerEvent, WalletSyncState
 from app.wallet.client import WalletClient
@@ -48,6 +49,10 @@ async def reconcile_due(settings):
             return
         state.attempted_at = now
         await session.flush()
+        # La señal de "Ledger desviado" (docs/alertas.md) es la conciliación del cierre: la
+        # primera de un ciclo cuyo reporte ya venció.
+        at_close = new_close
+        reconciled = False
         try:
             async with WalletClient(settings.wallet_base_url, settings.wallet_api_key) as client:
                 status = (
@@ -65,13 +70,22 @@ async def reconcile_due(settings):
                 # reconcile confirma la transacción: actualizar estado antes del commit.
                 state.completed_cycle = cycle_id
                 state.error = None
-                await reconcile(session, client, cycle_id=cycle_id)
+                result = await reconcile(session, client, cycle_id=cycle_id)
+                reconciled = True
+                _report_reconciliation(result, cycle_id, at_close)
                 from app.cycle_repository import run_due_work
 
                 await run_due_work(session, now, settings)
         except Exception as error:
             await session.rollback()
             logger.warning("Reconciliación wallet falló: %s", type(error).__name__)
+            if not reconciled:
+                metrics.record(
+                    "LedgerReconciliation",
+                    metrics.ledger_reconciliation_failed(
+                        cycle_id, at_close=at_close, error=type(error).__name__
+                    ),
+                )
             await session.execute(
                 insert(WalletSyncState).values(name="wallet").on_conflict_do_nothing()
             )
@@ -79,3 +93,25 @@ async def reconcile_due(settings):
             state.attempted_at = now
             state.error = type(error).__name__
             await session.commit()
+
+
+def _report_reconciliation(result: dict, cycle_id: str | None, at_close: bool) -> None:
+    """Deja la conciliación en New Relic y, si hubo desvío al cierre, una línea en el log.
+
+    La línea lleva el `cycleId` y el delta completo: es lo primero que pide el runbook cuando
+    suena la alerta "Ledger desviado".
+    """
+    attributes = metrics.ledger_reconciliation_attributes(
+        result.get("delta", {}),
+        cycle_id=cycle_id,
+        at_close=at_close,
+        entries_imported=result.get("entriesImported", 0),
+    )
+    metrics.record("LedgerReconciliation", attributes)
+    if attributes["deviated"] and at_close:
+        logger.warning(
+            "Ledger desviado al cierre: cycleId=%s delta=%s asOf=%s",
+            cycle_id,
+            result.get("delta"),
+            result.get("asOf"),
+        )
