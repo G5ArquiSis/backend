@@ -41,6 +41,13 @@ resource "aws_iam_role_policy" "ci_terraform" {
         ]
       },
       {
+        # La validación ocurre antes de conocer el ARN de la máquina y requiere Resource "*".
+        Sid      = "StepFunctionsValidarDefinicion"
+        Effect   = "Allow"
+        Action   = "states:ValidateStateMachineDefinition"
+        Resource = "*"
+      },
+      {
         Sid    = "Lambda"
         Effect = "Allow"
         Action = "lambda:*"
