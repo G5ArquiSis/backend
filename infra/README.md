@@ -79,7 +79,8 @@ reanudar callbacks con el rol de la instancia.
 
 Para rotarlo se repiten los dos pasos (y se reinicia master y connector; la Lambda toma el nuevo
 valor en su próximo cold start). Luego `saga_enabled = true` en
-`live` (por ejemplo con `TF_VAR_saga_enabled=true` en el job). El CI corre
+`live`: la variable del repo `SAGA_ENABLED=true` (Settings → Variables) llega al job como
+`TF_VAR_saga_enabled`; se aplica en el próximo `aplicar-live` (merge a main o reejecución). El CI corre
 `scripts/build_saga_lambda.sh`, que deja el código en `infra/live/build/package` y las dependencias
 (httpx y PyJWT, `live/saga-layer-requirements.txt`) en `infra/live/build/layer/python`. Para probar
 el empaquetado en local basta correr ese script.

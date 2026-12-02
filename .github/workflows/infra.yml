@@ -65,6 +65,8 @@ jobs:
       NEW_RELIC_API_KEY: ${{ secrets.NEW_RELIC_API_KEY }}
       TF_VAR_newrelic_account_id: ${{ vars.NEW_RELIC_ACCOUNT_ID }}
       TF_VAR_alerts_webhook_token: ${{ secrets.ALERTS_WEBHOOK_TOKEN }}
+      # Encender/apagar la saga sin PR: variable del repo SAGA_ENABLED (true/false) y reejecutar el job.
+      TF_VAR_saga_enabled: ${{ vars.SAGA_ENABLED || 'false' }}
     defaults:
       run:
         working-directory: infra/live
