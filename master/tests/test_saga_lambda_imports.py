@@ -51,3 +51,38 @@ def test_wrapper_aplana_el_evento_del_asl():
     assert callback == {"idpk": "i", "task": "Aceptar", "taskToken": "t"}
     ya_plano = {"task": "Reservar", "idpk": "i"}
     assert saga_handler.aplanar(ya_plano) is ya_plano
+
+
+def test_wrapper_carga_el_token_de_master_desde_su_secreto(monkeypatch):
+    sys.path.insert(0, str(RAIZ / "infra" / "live" / "lambda"))
+    try:
+        import saga_handler
+    finally:
+        sys.path.pop(0)
+    pedidos = []
+
+    class FakeBoto3:
+        @staticmethod
+        def client(nombre):
+            class Cliente:
+                @staticmethod
+                def get_secret_value(SecretId):
+                    pedidos.append(SecretId)
+                    return {"SecretString": f"valor-de-{SecretId}\n"}
+
+            return Cliente
+
+    monkeypatch.setitem(sys.modules, "boto3", FakeBoto3)
+    monkeypatch.setattr(saga_handler, "_secreto_cargado", False)
+    for nombre in ("WALLET_API_KEY", "SAGA_MASTER_TOKEN"):
+        monkeypatch.delenv(nombre, raising=False)
+    monkeypatch.setenv("WALLET_API_KEY_SECRET_ARN", "arn-wallet")
+    monkeypatch.setenv("SAGA_INTERNAL_TOKEN_SECRET_ARN", "arn-token")
+    saga_handler._cargar_secretos()
+    import os
+
+    assert os.environ["WALLET_API_KEY"] == "valor-de-arn-wallet"
+    assert os.environ["SAGA_MASTER_TOKEN"] == "valor-de-arn-token"
+    assert pedidos == ["arn-wallet", "arn-token"]
+    monkeypatch.delenv("WALLET_API_KEY")
+    monkeypatch.delenv("SAGA_MASTER_TOKEN")

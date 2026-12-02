@@ -256,16 +256,27 @@ async def test_reservation_and_start_are_atomic_and_idempotent(saga_db):
     ).scalar_one_or_none() is None
 
 
-async def test_http_contract_flag_and_validation(client):
-    key = str(uuid4())
-    response = await client.post(
-        "/internal/saga/reserve",
-        json={"idpk": key, "cycleId": "c", "role": "seller", "bidIdpk": key},
-    )
-    assert response.status_code == 409 and "false" in response.json()["detail"]
-    invalid = await client.post(
-        "/internal/saga/transition", json={"idpk": "not-uuid", "cycleId": "c", "role": "seller"}
-    )
+async def test_http_contract_flag_and_validation(app, client):
+    from app.config import get_settings
+
+    settings = get_settings().model_copy(update={"saga_internal_token": "t", "saga_enabled": False})
+    app.dependency_overrides[get_settings] = lambda: settings
+    auth = {"Authorization": "Bearer t"}
+    try:
+        key = str(uuid4())
+        response = await client.post(
+            "/internal/saga/reserve",
+            json={"idpk": key, "cycleId": "c", "role": "seller", "bidIdpk": key},
+            headers=auth,
+        )
+        assert response.status_code == 409 and "false" in response.json()["detail"]
+        invalid = await client.post(
+            "/internal/saga/transition",
+            json={"idpk": "not-uuid", "cycleId": "c", "role": "seller"},
+            headers=auth,
+        )
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
     assert invalid.status_code == 422
 
 

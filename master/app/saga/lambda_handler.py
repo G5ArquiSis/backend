@@ -24,8 +24,10 @@ class MasterClient:
 async def dispatch(event):
     url, key = os.environ["WALLET_BASE_URL"], os.environ["WALLET_API_KEY"]
     master_url = os.environ["SAGA_MASTER_URL"].rstrip("/") + "/"
+    token = os.environ.get("SAGA_MASTER_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else None
     async with (
-        httpx.AsyncClient(base_url=master_url, timeout=20) as client,
+        httpx.AsyncClient(base_url=master_url, timeout=20, headers=headers) as client,
         WalletClient(url, key, max_attempts=1) as wallet,
     ):
         return await run(

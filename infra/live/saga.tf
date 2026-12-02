@@ -9,7 +9,7 @@
 # Mapeo infra <-> código: docs/saga-contrato-i1.md.
 
 variable "saga_enabled" {
-  description = "Crea la Lambda y las máquinas de las sagas. Se activa cuando master/app/saga esté desplegable y se resuelva la conectividad Lambda -> master (docs/saga-contrato-i1.md)."
+  description = "Crea la Lambda y las máquinas de las sagas. Se activa cuando master/app/saga esté desplegable y estén cargados los secretos (ADR 0010, docs/saga-contrato-i1.md)."
   type        = bool
   default     = false
 }
@@ -21,7 +21,7 @@ variable "wallet_base_url" {
 }
 
 variable "saga_master_url" {
-  description = "Base de los endpoints /internal/saga/ de master (se pasa a la Lambda como SAGA_MASTER_URL). Hoy esa ruta no es pública: ver el pendiente de conectividad en docs/saga-contrato-i1.md."
+  description = "Base de los endpoints /internal/saga/ de master (se pasa a la Lambda como SAGA_MASTER_URL). Nginx la expone con un token bearer (ADR 0010, docs/saga-contrato-i1.md)."
   type        = string
   default     = "https://melchort.me/internal/saga"
 }
@@ -42,12 +42,12 @@ locals {
 
 # --- Secretos (siempre) ---
 
-# Sin uso en las Lambdas hoy (el código del Rol 2 no autentica contra master ni publica al broker
-# desde la saga). Se conservan como contenedores vacíos por si la solución de conectividad
-# Lambda -> master necesita un token (docs/saga-contrato-i1.md, "Pendientes").
+# saga_internal_token: token bearer con el que la Lambda llama a /internal/saga/ de master
+# (ADR 0010); el mismo valor va en SAGA_INTERNAL_TOKEN del .env de la EC2. broker_city sigue sin
+# uso (la saga no publica al broker desde la Lambda): contenedor vacío por si hace falta.
 resource "aws_secretsmanager_secret" "saga_internal_token" {
   name                    = "energyshark/saga-internal-token"
-  description             = "Reservado: token para autenticar a la Lambda de la saga ante master (aún sin uso)"
+  description             = "Token bearer de la Lambda de la saga ante /internal/saga/ de master (ADR 0010)"
   recovery_window_in_days = 7
 }
 
@@ -105,10 +105,13 @@ resource "aws_iam_role_policy" "saga_tareas" {
         Resource = "${aws_cloudwatch_log_group.tareas[0].arn}:*"
       },
       {
-        # Solo la API key de la wallet, que el wrapper lee en el cold start.
-        Effect   = "Allow"
-        Action   = "secretsmanager:GetSecretValue"
-        Resource = aws_secretsmanager_secret.wallet_api_key.arn
+        # Solo la API key de la wallet y el token de master, que el wrapper lee en el cold start.
+        Effect = "Allow"
+        Action = "secretsmanager:GetSecretValue"
+        Resource = [
+          aws_secretsmanager_secret.wallet_api_key.arn,
+          aws_secretsmanager_secret.saga_internal_token.arn,
+        ]
       },
     ]
   })
@@ -134,9 +137,10 @@ resource "aws_lambda_function" "tareas" {
 
   environment {
     variables = {
-      WALLET_BASE_URL           = var.wallet_base_url
-      SAGA_MASTER_URL           = var.saga_master_url
-      WALLET_API_KEY_SECRET_ARN = aws_secretsmanager_secret.wallet_api_key.arn
+      WALLET_BASE_URL                = var.wallet_base_url
+      SAGA_MASTER_URL                = var.saga_master_url
+      WALLET_API_KEY_SECRET_ARN      = aws_secretsmanager_secret.wallet_api_key.arn
+      SAGA_INTERNAL_TOKEN_SECRET_ARN = aws_secretsmanager_secret.saga_internal_token.arn
     }
   }
 

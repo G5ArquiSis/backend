@@ -58,8 +58,27 @@ La saga (máquinas de estado y Lambda) está apagada: `saga_enabled` vale `false
 `app.saga.lambda_handler.handler`, que despacha por `event["task"]`) detrás de un wrapper
 (`live/lambda/saga_handler.py`) que lee la API key de la wallet desde Secrets Manager.
 
-Antes de encender: cargar el valor de `energyshark/wallet-api-key` y resolver la conectividad
-Lambda -> master (pendiente, ver `docs/saga-contrato-i1.md`). Luego `saga_enabled = true` en
+Antes de encender: cargar el valor de `energyshark/wallet-api-key` y el token de master
+(conectividad Lambda -> master: ADR 0010, `docs/saga-contrato-i1.md`). Lo corre una persona, sin
+dejar el valor en el historial ni en el repo:
+
+```bash
+# 1. Generar el token (32 bytes aleatorios) y guardarlo en Secrets Manager.
+TOKEN="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+aws secretsmanager put-secret-value --region us-east-2 \
+  --secret-id energyshark/saga-internal-token --secret-string "$TOKEN"
+# 2. En la EC2 (SSM), agregar SAGA_INTERNAL_TOKEN=<mismo valor> a /opt/energyshark/.env y
+#    reiniciar master y connector (docker compose ... up -d). Nunca commitear ese valor.
+unset TOKEN
+```
+
+Además, en el `.env` de la EC2 (salidas `saga_vendedor_arn` y `saga_comprador_arn` de `live`):
+`SAGA_VENDEDOR_ARN`, `SAGA_COMPRADOR_ARN`, `AWS_REGION=us-east-2` y
+`SAGA_GATEWAY_FACTORY=app.saga.aws_gateway:crear_gateway`; master las lee para iniciar ejecuciones y
+reanudar callbacks con el rol de la instancia.
+
+Para rotarlo se repiten los dos pasos (y se reinicia master y connector; la Lambda toma el nuevo
+valor en su próximo cold start). Luego `saga_enabled = true` en
 `live` (por ejemplo con `TF_VAR_saga_enabled=true` en el job). El CI corre
 `scripts/build_saga_lambda.sh`, que deja el código en `infra/live/build/package` y las dependencias
 (httpx y PyJWT, `live/saga-layer-requirements.txt`) en `infra/live/build/layer/python`. Para probar
