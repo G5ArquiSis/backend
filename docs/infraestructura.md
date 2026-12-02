@@ -273,8 +273,11 @@ mismo fallo avisa dos veces).
 
 #### Saga
 
-`saga_enabled` vale `false` por defecto; con `true` el CI construye el layer de dependencias
-(`saga/requirements.txt`) y `live` crea las Lambdas y las máquinas de la saga.
+`saga_enabled` vale `false` por defecto; con `true` el CI corre `scripts/build_saga_lambda.sh`
+(código de `master/app` + wrapper, y layer con `infra/live/saga-layer-requirements.txt`) y `live`
+crea la Lambda única `energyshark-saga-tareas` y las dos máquinas de la saga. El contrato entre las
+máquinas y el código del Rol 2, el flujo y los pendientes (conectividad Lambda -> master, callbacks
+del Rol 3) están en [`saga-contrato-i1.md`](saga-contrato-i1.md).
 
 ## Rollback
 

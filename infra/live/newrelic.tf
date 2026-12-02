@@ -217,8 +217,8 @@ locals {
   }
 }
 
-# Pendiente: "Wallet lenta (saga)", la de las Lambdas. Depende de que las Lambdas del Rol 2
-# existan y emitan WalletCallDuration (EMF) y de confirmar el nombre de la métrica con
+# Pendiente: "Wallet lenta (saga)", la de la Lambda. Depende de que la Lambda del Rol 2
+# (`energyshark-saga-tareas`, una sola para todas las tareas) exista y emita WalletCallDuration (EMF) y de confirmar el nombre de la métrica con
 # SELECT uniques(metricName) FROM Metric WHERE metricName LIKE '%WalletCallDuration%'.
 # NRQL de la spec (docs/alertas.md § Wallet lenta), umbral p95 > 5000 ms durante 5 min:
 #   SELECT percentile(numeric(WalletCallDuration), 95) FROM Log WHERE event = 'WalletCall'

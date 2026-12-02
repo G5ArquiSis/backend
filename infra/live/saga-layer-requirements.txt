@@ -1,0 +1,8 @@
+# Dependencias de terceros de la Lambda `energyshark-saga-tareas`, publicadas como layer.
+# Son las que importan `app.saga.lambda_handler` y sus módulos (app.saga.tasks, app.wallet.client,
+# app.wallet.token): httpx y PyJWT con cryptography (ES256 del swapToken). Mantener los rangos
+# alineados con master/requirements.txt. boto3 ya viene en el runtime de Lambda: no agregarlo.
+# Si el Rol 2 importa algo más en esa cadena, se agrega aquí y lo detecta
+# master/tests/test_saga_lambda_imports.py.
+httpx>=0.27,<1.0
+pyjwt[crypto]>=2.9,<3.0

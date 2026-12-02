@@ -7,12 +7,18 @@ on:
     paths:
       - "infra/**"
       - "saga/**"
+      - "scripts/build_saga_lambda.sh"
+      - "master/app/saga/**"
+      - "master/app/wallet/**"
       - ".github/workflows/infra.yml"
   push:
     branches: [main]
     paths:
       - "infra/**"
       - "saga/**"
+      - "scripts/build_saga_lambda.sh"
+      - "master/app/saga/**"
+      - "master/app/wallet/**"
       - ".github/workflows/infra.yml"
 
 permissions:
@@ -74,15 +80,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # Layer de dependencias de la saga (saga.tf lo espera en build/layer/python). Ruedas para
-      # Lambda (Linux x86_64, Python 3.12), no las del runner.
-      - name: Construir el layer de la saga
-        run: |
-          if [ -f ../../saga/requirements.txt ]; then
-            pip install -r ../../saga/requirements.txt -t build/layer/python \
-              --only-binary=:all: --platform manylinux2014_x86_64 \
-              --python-version 3.12 --implementation cp
-          fi
+      # Código y layer de la Lambda de la saga (saga.tf los espera en infra/live/build/{package,layer}).
+      # El script instala ruedas de Lambda (Linux x86_64, Python 3.12), no las del runner.
+      - name: Construir el paquete y el layer de la saga
+        working-directory: .
+        run: scripts/build_saga_lambda.sh
       - run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
       - run: terraform plan -input=false -out=tfplan
       - run: terraform apply -input=false tfplan

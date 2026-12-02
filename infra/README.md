@@ -53,10 +53,21 @@ PR, `validar` corre con una `NEW_RELIC_API_KEY` ficticia (el provider la exige h
 
 ## Encender la saga
 
-La saga (máquinas de estado y Lambdas) está apagada: `saga_enabled` vale `false` por defecto. Para
-encenderla, poner `saga_enabled = true` en `live` (por ejemplo con `TF_VAR_saga_enabled=true` en
-el job) con `saga/` y `saga/requirements.txt` ya mergeados. El CI construye el layer de
-dependencias en `infra/live/build/layer/python` antes del `init`.
+La saga (máquinas de estado y Lambda) está apagada: `saga_enabled` vale `false` por defecto. Hay
+**una sola Lambda**, `energyshark-saga-tareas`, con el código del Rol 2 (`master/app/saga`, handler
+`app.saga.lambda_handler.handler`, que despacha por `event["task"]`) detrás de un wrapper
+(`live/lambda/saga_handler.py`) que lee la API key de la wallet desde Secrets Manager.
+
+Antes de encender: cargar el valor de `energyshark/wallet-api-key` y resolver la conectividad
+Lambda -> master (pendiente, ver `docs/saga-contrato-i1.md`). Luego `saga_enabled = true` en
+`live` (por ejemplo con `TF_VAR_saga_enabled=true` en el job). El CI corre
+`scripts/build_saga_lambda.sh`, que deja el código en `infra/live/build/package` y las dependencias
+(httpx y PyJWT, `live/saga-layer-requirements.txt`) en `infra/live/build/layer/python`. Para probar
+el empaquetado en local basta correr ese script.
+
+Permisos del Rol 3: el rol de la EC2 ya recibe de `bootstrap/ec2_saga.tf` `states:StartExecution`
+(máquinas `energyshark-*`), `DescribeExecution` y `SendTaskSuccess/Failure/Heartbeat`; no hay nada
+que agregar en `live`.
 
 ## Recrear desde una cuenta limpia
 

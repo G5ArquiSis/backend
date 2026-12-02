@@ -1,164 +1,160 @@
-# Contrato de las tareas de la saga (I1)
+# Mapeo infraestructura <-> código de la saga (I1)
 
-> Propuesta del Rol 1; el Rol 2 la ajusta en su ADR de AD7.
+> **Superado por el [ADR 0007](adr/0007-saga-orquestada.md) y el código del Rol 2**
+> (`master/app/saga/`, `master/app/wallet/`). La propuesta original de este documento (una Lambda
+> por tarea en `saga/tareas/*`, secretos del token interno y del broker) ya no aplica. Aquí queda
+> solo lo que efectivamente despliega `infra/live` y cómo se conecta con ese código.
 
-Infraestructura: `infra/live/saga.tf` y las plantillas `infra/live/asl/saga-vendedor.asl.json` y
-`saga-comprador.asl.json`. Se activa con `saga_enabled = true` en Terraform (cuando exista
-`saga/tareas/*`). Los ARN de las máquinas salen como `saga_vendedor_arn` y `saga_comprador_arn`.
+## Qué se despliega
 
-## Convenciones
+- **Una Lambda**, `energyshark-saga-tareas` (Python 3.12, 512 MB, 30 s), handler
+  `saga_handler.handler`. El zip trae `app/` (copia de `master/app` sin `migrations` ni
+  `routers`) y el wrapper `infra/live/lambda/saga_handler.py`; las dependencias van en el layer
+  `energyshark-saga-deps` (httpx y PyJWT con cryptography, `infra/live/saga-layer-requirements.txt`).
+  `scripts/build_saga_lambda.sh` arma ambos antes del `apply` (lo corre el CI).
+- **Wrapper** (`saga_handler.py`, del lado de infra; no toca el código del Rol 2): en el cold start
+  lee el valor de `energyshark/wallet-api-key` con `WALLET_API_KEY_SECRET_ARN`, lo expone como
+  `WALLET_API_KEY` y delega en `app.saga.lambda_handler.handler`. Además aplana el evento del ASL
+  (ver "Evento").
+- **Dos máquinas Standard**: `energyshark-saga-vendedor` y `energyshark-saga-comprador`
+  (`infra/live/asl/saga-*.asl.json`, ARN de la Lambda por `templatefile`). Logging a CloudWatch
+  (`level = ERROR`, sin datos de ejecución, para no escribir tokens en los logs).
+- Todo detrás de `saga_enabled` (`false` por defecto). Los secretos `energyshark/saga-internal-token`
+  y `energyshark/broker-city` siguen existiendo como contenedores vacíos, **sin uso** (el código del
+  Rol 2 no los lee); se conservan por si la solución de conectividad (abajo) necesita un token.
 
-- Una Lambda por tarea: `energyshark-saga-<nombre-con-guiones>`, módulo `saga/tareas/<nombre>.py`,
-  handler `tareas.<nombre>.handler` (`handler(event, context)`).
-- **Entrada uniforme**: `{"rol": "vendedor" | "comprador", "estado": {...}}`, donde `estado` es el
-  estado completo de la ejecución (payload inicial más lo que acumularon los pasos anteriores, ver
-  "Estado acumulado"). Las tareas callback reciben además `"taskToken"`.
-- **Tarea callback** (`lambda:invoke.waitForTaskToken`): guarda el `taskToken` vía master
-  (`/internal/...`) **antes** de llamar a la wallet y retorna sin esperar. La ejecución queda
-  detenida hasta que el consumidor (Rol 3) llame `SendTaskSuccess` o `SendTaskFailure`. El retorno
-  de la Lambda se ignora.
-- **Tarea normal** (`lambda:invoke`): el retorno se guarda en el estado en la ruta indicada.
-- El nombre de la ejecución es el idpk del mensaje que la inicia (idempotencia del inicio).
-- Todo estado que espera lleva timeout; todo swap termina en un terminal explícito.
+### Variables de entorno de la Lambda (las define Terraform)
 
-## Tareas
-
-| Nombre lógico | Función | Módulo | Usa | Tipo | Entrada (`estado` relevante) | Salida |
-|---|---|---|---|---|---|---|
-| proponer | `energyshark-saga-proponer` | `saga/tareas/proponer.py` | vendedor | callback | `bidIdpk, offerId, comprador, give, take, closesAt`; `POST /swaps` con `Idempotency-Key` derivada de `bidIdpk` | callback `swap-proposed` -> `{swapId, swapToken, expiresAt}`; `swap-rejected` -> Failure `SwapRechazado` |
-| avisar | `energyshark-saga-avisar` | `saga/tareas/avisar.py` | vendedor | normal | `propuesta.{swapId, swapToken, expiresAt}`, `comprador`, `offerId` | `{publicado: bool, esperaCierreSegundos: int}` (= expiresAt - ahora + 60, mínimo 60). Publica `bid-accepted` al comprador |
-| esperar_cierre | `energyshark-saga-esperar-cierre` | `saga/tareas/esperar_cierre.py` | vendedor | callback | `propuesta.swapId` | solo guarda el token vía master; el callback trae `{evento: "swap-settled" \| "swap-expired" \| "swap-cancelled", ...}` |
-| reconciliar | `energyshark-saga-reconciliar` | `saga/tareas/reconciliar.py` | ambos | normal | vendedor: `propuesta.swapId` (puede faltar si Proponer venció: buscar por llave de idempotencia/`bidIdpk`); comprador: `swapId` | `{status: "settled" \| "proposed" \| "expired" \| "cancelled" \| "rejected"}` (`GET /swaps/{swapId}`) |
-| cancelar | `energyshark-saga-cancelar` | `saga/tareas/cancelar.py` | vendedor | normal | `propuesta.swapId` | `{cancelado: bool}` (`POST /swaps/{id}/cancel`; si ya no está `proposed`, `false`, sin error) |
-| compensar | `energyshark-saga-compensar` | `saga/tareas/compensar.py` | vendedor | normal | `bidIdpk, offerId`, `error` (si vino de un Catch) | `{liberado: bool, offerActualizada: bool}`: libera la reserva local vía master y publica `offer-updated`. Idempotente |
-| registrar | `energyshark-saga-registrar` | `saga/tareas/registrar.py` | ambos | normal | estado completo | `{registrado: true}`: anota el resultado en master (consume la reserva si es vendedor) |
-| verificar | `energyshark-saga-verificar` | `saga/tareas/verificar.py` | comprador | normal | `swapToken, vendedor` | `{valido: true}` o lanza `TokenInvalido` (firma contra JWKS) |
-| revisar_plazo | `energyshark-saga-revisar-plazo` | `saga/tareas/revisar_plazo.py` | comprador | normal | `expiresAt, closesAt` | `{alcanza: bool}` (no lanza; ver decisión abajo) |
-| aceptar | `energyshark-saga-aceptar` | `saga/tareas/aceptar.py` | comprador | callback | `swapId, swapToken, bidAcceptedIdpk`; `POST /swaps/{id}/accept` | callback `swap-settled` -> `{evento: "swap-settled"}`; `swap-rejected` -> Failure `SwapRechazado` |
-| avisar_rechazo | `energyshark-saga-avisar-rechazo` | `saga/tareas/avisar_rechazo.py` | comprador | normal | `error` (si vino de un Catch), `plazo`, `reconciliacion` | `{avisado: true}`: avisa a la estrategia (resultado normal, no error) |
-
-`esperar_cierre` es una tarea adicional a las diez del enunciado: `waitForTaskToken` exige una
-Lambda que reciba el token, y el timeout de la espera depende de lo que devuelve `avisar`.
-
-## Payload de entrada de cada máquina
-
-Ejecución nombrada con el idpk del mensaje que la inicia.
-
-```json
-// vendedor (nombre = bidIdpk)
-{
-  "bidIdpk": "string",
-  "cycleId": "string",
-  "offerId": "string",
-  "comprador": "string",
-  "give": {"asset": "string", "amount": 0},
-  "take": {"asset": "string", "amount": 0},
-  "closesAt": "string (ISO 8601)"
-}
-
-// comprador (nombre = bidAcceptedIdpk)
-{
-  "bidAcceptedIdpk": "string",
-  "cycleId": "string",
-  "offerId": "string",
-  "vendedor": "string",
-  "swapId": "string",
-  "swapToken": "string (JWT)",
-  "expiresAt": "string (ISO 8601)",
-  "closesAt": "string (ISO 8601)"
-}
-```
-
-`give`/`take` siguen la forma de `bid` del contrato de mercado; si difiere, manda `contratos/`.
-
-## Estado acumulado (rutas que escribe el ASL)
-
-Vendedor: `$.propuesta`, `$.aviso`, `$.cierre`, `$.reconciliacion`, `$.cancelacion`,
-`$.compensacion`, `$.registro`, `$.error`. Comprador: `$.verificacion`, `$.plazo`, `$.aceptacion`,
-`$.reconciliacion`, `$.registro`, `$.rechazo`, `$.error`. Los Catch dejan en `$.error` el objeto
-`{Error, Cause}`; en `compensar` y `avisar_rechazo` sirve como motivo.
-
-## Callbacks del consumidor (Rol 3)
-
-| Espera | Evento | Llamada |
+| Variable | Origen | Quién la lee |
 |---|---|---|
-| Proponer | `swap-proposed` | `SendTaskSuccess` con `{swapId, swapToken, expiresAt}` |
-| Proponer / Aceptar | `swap-rejected` | `SendTaskFailure(error="SwapRechazado", cause=<código de la wallet>)` |
-| EsperarCierre | `swap-settled` / `swap-expired` / `swap-cancelled` | `SendTaskSuccess` con `{evento: "<tipo del evento>", ...}` |
-| Aceptar | `swap-settled` | `SendTaskSuccess` con `{evento: "swap-settled"}` |
+| `WALLET_BASE_URL` | variable Terraform `wallet_base_url` (con `/v1`) | `app.saga.lambda_handler` |
+| `SAGA_MASTER_URL` | variable Terraform `saga_master_url` (base de `/internal/saga/`) | `app.saga.lambda_handler` |
+| `WALLET_API_KEY_SECRET_ARN` | ARN del secreto `energyshark/wallet-api-key` | el wrapper |
+| `WALLET_API_KEY` | la fija el wrapper en runtime (nunca en la configuración) | `app.saga.lambda_handler` |
 
-Si el token ya no es válido (`TaskTimedOut`, `InvalidToken`), el gateway lo trata como
-`TokenVencido` y no reintenta.
+El rol de la Lambda (`energyshark-saga-tareas-lambda`, con el boundary `energyshark-boundary`) solo
+puede escribir sus logs y hacer `secretsmanager:GetSecretValue` sobre el secreto de la wallet.
+`SAGA_MASTER_URL` es solo de la Lambda: no va en el `.env` de la EC2.
 
-## Errores que lanzan las tareas
+## Evento y tareas
 
-Excepción Python con el nombre de la clase = `errorType` en Lambda = nombre de error en el ASL.
+El ASL invoca la Lambda con
+`{"task": "<Tarea>", "event": <estado de la ejecución>, "taskToken": ..., "overrides": {...}}` y el
+wrapper lo convierte en el evento plano que espera el Rol 2 (`{**estado, **overrides, "task",
+"taskToken"}`). `taskToken` solo viaja a las tareas con callback. El estado de la ejecución es el
+payload de `reserve` (campos `version`, `idpk`, `role` = `seller`/`buyer`, `cycleId`, `closesAt`,
+`operationKeys`, `expiresAt`, `give`/`take`, etc.), más pocas claves que agrega el ASL con
+`ResultPath` (`propuesta`, `swapId`, `reconciliacion`, `plazo`, `aceptacion`, `error`).
 
-| Error | Cuándo | ASL |
-|---|---|---|
-| `WalletReintentable` | 429, 502, 503, 504. En 429 la tarea duerme `Retry-After` (acotado, p. ej. a 10 s) antes de lanzar y reusa la misma llave | Retry: 2 s, x2, 4 intentos, jitter FULL, máx. 30 s |
-| `WalletBug` | 422 `IDEMPOTENCY_MISMATCH` | sin reintento; vendedor -> Compensar, comprador -> Fallo |
-| `WalletNoAutorizado` | 401, 404 | sin reintento; igual que `WalletBug` |
-| `SwapRechazado` | error del callback (`cause` = código de la wallet) | vendedor -> Compensar; comprador -> AvisarRechazo |
-| `TokenInvalido` | `verificar`: firma inválida o token mal formado | comprador -> AvisarRechazo |
+| Tarea (`task`) | Usa | Callback | Qué hace (código del Rol 2) | El ASL guarda |
+|---|---|---|---|---|
+| `Reservar` | ambos | no | `POST reserve`: adopta la reserva (idempotente; master ya la creó al encolar el inicio) | nada |
+| `Proponer` | vendedor | **sí** | permiso de rate, guarda el token en `POST tokens`, `propose_swap` con la clave estable | la salida del callback en `$.propuesta` |
+| `Avisar` | vendedor | no | `POST notify`: encola `bid-accepted` desde el `swap-proposed` persistido | nada |
+| `Verificar` | comprador | no | firma ES256 del `swapToken` y términos contra el bid (`SagaInvalidToken`) | nada |
+| `RevisarPlazo` | comprador | no | `ready` / `too_late` según `min(expiresAt, closesAt)` | `$.plazo.status` |
+| `Aceptar` | comprador | **sí** | permiso, token en `POST tokens`, `accept_swap` | la salida del callback en `$.aceptacion` |
+| `Reconciliar` | ambos | no | `GET /swaps/{swapId}` (permiso de lectura); registra la observación | `$.reconciliacion.status` |
+| `Cancelar` | vendedor | no | `cancel_swap` (un rechazo `SWAP_NOT_PROPOSED` no es error) | `$.cancelacion.status` |
+| `Compensar` | vendedor | no | libera la reserva solo con evidencia terminal de la wallet; 409 si falta | `$.compensacion.status` |
+| `Resultado` | ambos | no | `POST result` (`settled` exige el evento o la observación oficial; `rejected` marca el bid del comprador) | nada |
+| `Transicion` | ambos | no | registra una transición (lo usa `RegistrarFallo`) | nada |
 
-**Decisión sobre el plazo**: `revisar_plazo` devuelve `{alcanza: false}` en vez de lanzar
-`SinPlazo`; el ASL lo decide con un Choice (`EvaluarPlazo`). No existe `SinPlazo` como error.
+`Proponer` y `Aceptar` son las únicas con `waitForTaskToken`; la Lambda retorna sin esperar y la
+ejecución sigue cuando el relay del Rol 3 llama `SendTaskSuccess`/`SendTaskFailure`. El ASL no
+depende de la forma de la salida del callback, salvo que la de `Proponer` incluya `swapId`
+(ver pendientes).
 
-Errores de la plataforma Lambda (`Lambda.ServiceException`, `Lambda.AWSLambdaException`,
-`Lambda.SdkClientException`, `Lambda.TooManyRequestsException`) se reintentan 3 veces (1 s, x2).
-Los reintentos están acotados por el límite de 120 escrituras/min de la wallet. Cada tarea que
-escribe en la wallet usa siempre la misma `Idempotency-Key` en sus reintentos.
+### Reintentos y errores
 
-## Variables de entorno (las define Terraform)
+El nombre de la clase Python es el `ErrorEquals` del ASL.
 
-`WALLET_BASE_URL`, `WALLET_API_KEY_SECRET_ARN`, `MASTER_INTERNAL_URL`,
-`SAGA_INTERNAL_TOKEN_SECRET_ARN`, `BROKER_SECRET_ARN`, `CITY_CODE` (`TAL`). Los `*_ARN` apuntan a
-Secrets Manager (`energyshark/wallet-api-key`, `energyshark/saga-internal-token`,
-`energyshark/broker-city`); la tarea los lee con `GetSecretValue` y los cachea en el contenedor.
-Los dos secretos nuevos nacen vacíos: el grupo carga el valor con `put-secret-value`.
+| Error | Tratamiento en el ASL |
+|---|---|
+| `SagaWalletTransient`, `SagaTransportError` (5xx, red) | Retry: 2 s, x2, 4 intentos, máx. 30 s, jitter FULL |
+| `SagaRateLimited` (429 o permiso denegado; el mensaje trae `retryAfterSeconds`) | Retry: 5 s, x1.5, 6 intentos, máx. 30 s, jitter FULL (la tarea no duerme) |
+| `HTTPStatusError` (master respondió 409/5xx; p. ej. `Compensar` sin evidencia aún, `Avisar` sin `swap-proposed`) | Retry solo en `Reservar`, `Avisar`, `Resultado`, `Compensar`: 3 s, x1.5, 6 intentos |
+| `Lambda.ServiceException`, `AWSLambdaException`, `SdkClientException`, `TooManyRequestsException` | Retry: 1 s, x2, 3 intentos |
+| `SagaInvalidToken` (comprador, `Verificar`) | Catch -> `RechazarTokenInvalido` (rechazo normal) |
+| `SagaUnauthorized`, `SagaNotFound`, `SagaIdempotencyMismatch`, `SagaMalformedRequest`, `SagaContractError` | sin Retry; Catch `States.ALL` al destino del paso (compensar / reconciliar / `Fallo`) |
+| `States.Timeout` | ver "Plazos" |
 
-## Despliegue
+Las reejecuciones nunca generan claves nuevas: `operationKeys` viaja en el estado.
 
-- Un solo paquete con todo `saga/` (sin `smoke/`); las tareas comparten código en `saga/comun/`.
-- Dependencias en `saga/requirements.txt`, publicadas como Lambda Layer `energyshark-saga-deps`: el
-  CI corre `pip install -r saga/requirements.txt -t infra/live/build/layer/python` antes de aplicar.
-- Se activa con `saga_enabled = true`. Cada tarea: Python 3.12, timeout 30 s, 256 MB.
-- Una máquina Standard por rol (`energyshark-saga-vendedor`, `energyshark-saga-comprador`),
-  timeout global 1800 s. Si vence el global, la ejecución falla con `States.Timeout` (red de
-  seguridad; los timeouts por estado son menores).
-
-## Máquinas
-
-### Vendedor
-
-```
-Proponer --ok--> Avisar --> EsperarCierre --> EvaluarCierre --swap-settled--> Registrar --> [Liquidado]
-   |                |            |                 |otro evento
-   |timeout         |error       |timeout/error    v
-   +--------+-------+------------+-----> Reconciliar --settled--> Registrar
-   |        |                                |proposed --> Cancelar --> Compensar
-   |SwapRechazado/Bug/NoAutorizado/ALL       |otro estado ---------------^
-   +------------------------------------> Compensar --> [Compensado]
-                                              |error al compensar
-                                              v
-                                           [Fallo]  (Fail; tambien si falla Registrar)
-```
-
-### Comprador
+## Flujo del vendedor
 
 ```
-Verificar --> RevisarPlazo --> EvaluarPlazo --alcanza--> Aceptar --ok--> Registrar --> [Liquidado]
-   |TokenInvalido                  |no alcanza            |timeout --> Reconciliar --settled--> Registrar
-   |SwapRechazado                  v                      |SwapRechazado          |otro estado
-   +--------------------------> AvisarRechazo <-----------+-----------------------+
-                                   |
-                                   v
-                              [Rechazado]      Bug/NoAutorizado/ALL en cualquier paso --> [Fallo]
+Reservar -> Proponer(callback, 60 s) -> FijarSwapId -> Avisar -> EsperarCierre(Wait 60 s)
+   -> Reconciliar -> settled -> Resultado(settled) -> [Liquidado]
+                  -> proposed -> Cancelar -> ReconciliarTrasCancelar -> EvaluarFinal
+                  -> accepted -> Wait 15 s -> ReconciliarFinal -> EvaluarFinal
+                  -> cancelled | expired | rejected -> Compensar -> [Compensado]
+EvaluarFinal: settled -> Resultado; cancelled|expired|rejected -> Compensar; otro -> RegistrarFallo
+Proponer: Timeout o cualquier error -> Compensar. Avisar con error -> Cancelar.
+Cualquier otro error, o Compensar/Resultado agotando reintentos -> RegistrarFallo -> [Fallo]
 ```
 
-Reglas de diseño: en el vendedor todo camino que no liquida pasa por Compensar (libera la reserva
-y publica `offer-updated`); un rechazo del comprador (SWAP_NOT_PROPOSED, SWAP_EXPIRED,
-INSUFFICIENT_ASSET, MARKET_CLOSED) es resultado normal y termina en `Rechazado`, no en `Fallo`.
-`Fallo` queda para bugs del contrato (`WalletBug`, `WalletNoAutorizado`) y fallos al compensar,
-registrar o avisar.
+## Flujo del comprador
+
+```
+Reservar -> Verificar -> RevisarPlazo -> EvaluarPlazo -> ready -> Aceptar(callback, 90 s)
+   -> Reconciliar (también si Aceptar falló o venció) -> settled -> Resultado(settled) -> [Liquidado]
+      -> accepted -> Wait 15 s -> ReconciliarFinal -> settled | cancelled|expired|rejected
+      -> proposed | cancelled | expired | rejected -> Resultado(rejected) -> [Rechazado]
+Verificar con SagaInvalidToken -> Resultado(rejected, TOKEN_INVALIDO) -> [Rechazado]
+RevisarPlazo too_late -> Resultado(rejected, SIN_PLAZO) -> [Rechazado]
+Sin resolver (accepted tras ReconciliarFinal) u otros errores -> RegistrarFallo -> [Fallo]
+```
+
+`Liquidado`, `Compensado` y `Rechazado` son `Succeed` (resultados normales); `Fallo` es `Fail`
+y marca lo que requiere revisión manual (reserva posiblemente retenida o swap sin resolver).
+`Reconciliar` es siempre la fuente de verdad del resultado: ni un `SendTaskSuccess` ni el retorno
+de una Lambda deciden por sí solos (ADR 0007).
+
+## Plazos (nada queda sin plazo)
+
+- Máquinas: `TimeoutSeconds = 600`. Tareas normales: 40 s (la Lambda corta a los 30 s).
+- `Proponer`: 60 s. El payload de `reserve` fija `expiresAt = min(inicio + 55 s, closesAt)` y la
+  tarea rechaza `expiresAt` a más de 60 s, así que a los 60 s el swap ya no puede estar vigente.
+  Vencido -> `Compensar` (que espera la evidencia terminal reintentando).
+- Espera del cierre del vendedor: `Wait` de 60 s = `expiresAt + 5 s` con `expiresAt = inicio + 55 s`,
+  y luego `Reconciliar`. **No usa callback** (ver pendientes): el ASL no puede sumar 5 s a un
+  timestamp dinámico y ninguna tarea del Rol 2 registra un token para esa espera.
+- `Aceptar`: 90 s (el swap del comprador vive a lo más hasta `closesAt`). Vencido -> `Reconciliar`.
+- Sin `HeartbeatSeconds`: requeriría que el relay envíe `SendTaskHeartbeat`, y no está acordado.
+
+## Pendientes (requieren Rol 2, Rol 3 o bootstrap)
+
+1. **Conectividad Lambda -> master (sin resolver, bloquea `saga_enabled = true`).** Los
+   `/internal/saga/*` no son públicos tras Nginx y la Lambda corre fuera de la VPC. Opciones: poner
+   la Lambda en la VPC de la EC2 (necesita subnets, security group y salida a la wallet por NAT o
+   endpoints; hoy el rol del CI no gestiona esos recursos y el costo del NAT debe medirse) o exponer
+   una ruta en Nginx (`/internal/saga/`) autenticada, por ejemplo con el secreto
+   `energyshark/saga-internal-token` ya reservado, lo que exigiría un cambio en master y en
+   `deploy/nginx`. Hasta decidirlo, `saga_master_url` apunta a `https://melchort.me/internal/saga`,
+   que hoy no responde a la Lambda.
+2. **`POST /internal/saga/tokens` no existe en `master/app/saga/router.py`** y `Proponer`/`Aceptar`
+   lo llaman antes de la wallet (hoy fallarían con 404/`HTTPStatusError`). Es del Rol 2/3
+   (`docs/ciclo-negociacion.md`, "E3: interfaces internas de saga").
+3. **Forma del callback (Rol 3).** `Proponer` debe reanudar con `SendTaskSuccess` cuya salida incluya
+   `swapId` (el ASL lo sube a `$.swapId` para `Cancelar` y `Reconciliar`); si falta, el paso falla y
+   se compensa. `Aceptar` acepta cualquier salida (se reconcilia igual). Un `SendTaskFailure` en
+   cualquiera de las dos lleva a reconciliar/compensar, no a `Fallo`. Si el Retry reinvoca la tarea,
+   la Lambda vuelve a guardar el token recibido; el relay debe usar el último guardado.
+4. **Seguimiento de la espera del vendedor (Rol 2/3, opcional).** Si se quiere cerrar apenas llegue
+   `swap-settled` en lugar de esperar 60 s, hace falta una tarea que registre el token de esa espera
+   (como `tokens`) y el callback correspondiente; entonces el `Wait` pasa a `waitForTaskToken` con
+   `TimeoutSeconds` cercano a `expiresAt + 5 s`.
+5. `Aceptar` devuelve `rejected/MARKET_CLOSED` sin guardar token cuando `closesAt` ya pasó; como el
+   retorno de una tarea `waitForTaskToken` se ignora, esa ejecución espera hasta el timeout de 90 s
+   (acotado por `RevisarPlazo`, que exige más de 5 s de margen).
+6. `Proponer` exige `expiresAt <= ahora + 60 s`: el relay debe iniciar la ejecución en los segundos
+   siguientes al `reserve`, o `SagaContractError` y compensación.
+7. **Permisos del Rol 3:** el rol de la EC2 ya tiene `states:StartExecution` sobre
+   `stateMachine:energyshark-*`, `DescribeExecution` y `SendTaskSuccess/Failure/Heartbeat`
+   (`infra/bootstrap/ec2_saga.tf`, `attach_ec2_saga_policy = true`); no hace falta cambiar
+   `bootstrap`. El relay necesita en su `.env` `SAGA_VENDEDOR_ARN` y `SAGA_COMPRADOR_ARN` (salidas
+   de `live` con la saga encendida). El input de `start-execution` trae `machine = seller|buyer`
+   (el `role` del payload): el relay debe mapearlo a `vendedor`/`comprador`.
+8. **Costo:** esta máquina hace unas 10 transiciones por swap sin contar reintentos (ADR 0007
+   estimó 12); medir antes de encender, con el budget de `live/budget.tf`.
