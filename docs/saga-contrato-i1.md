@@ -162,12 +162,12 @@ de una Lambda deciden por sí solos (ADR 0007).
    `stateMachine:energyshark-*`, `DescribeExecution` y `SendTaskSuccess/Failure/Heartbeat`
    (`infra/bootstrap/ec2_saga.tf`, `attach_ec2_saga_policy = true`); no hace falta cambiar
    `bootstrap`. `SAGA_VENDEDOR_ARN` y `SAGA_COMPRADOR_ARN` (salidas de `live` con la saga
-   encendida) van en el `.env`, **pero el código mergeado todavía no las lee**: el relay del Rol 3
-   corre en master (`app.saga.relay.start_outbox`, llamado por connector vía
-   `POST /internal/saga/start/{id}`) y obtiene el adaptador con `SAGA_GATEWAY_FACTORY`
-   (`app/saga/gateway.py`, interfaz async con `machine = seller|buyer`), del que no existe una
-   implementación real; `connector/saga_gateway.py` (`Boto3SagaGateway`, síncrono y por ARN) no
-   está conectado a ese puerto. Falta el adaptador que traduzca `seller`/`buyer` a
-   `vendedor`/`comprador` (ARN) y use `AWS_REGION`; master tampoco incluye boto3.
+   encendida) van en el `.env` y las lee master: `app/saga/aws_gateway.py` implementa el puerto
+   `SagaGateway` con boto3 (`seller` -> vendedor, `buyer` -> comprador, región `AWS_REGION`,
+   credenciales del rol de la EC2) y se activa con
+   `SAGA_GATEWAY_FACTORY=app.saga.aws_gateway:crear_gateway`. `start` es idempotente
+   (`ExecutionAlreadyExists` = ya iniciada); un token cerrado en `resume`/`fail` se traduce a
+   `TokenClosed`. `connector/saga_gateway.py` (`Boto3SagaGateway`) queda sin uso, reemplazado por
+   este adaptador: se conserva sin borrarlo.
 8. **Costo:** esta máquina hace unas 10 transiciones por swap sin contar reintentos (ADR 0007
    estimó 12); medir antes de encender, con el budget de `live/budget.tf`.

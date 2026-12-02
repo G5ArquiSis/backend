@@ -72,6 +72,11 @@ aws secretsmanager put-secret-value --region us-east-2 \
 unset TOKEN
 ```
 
+Además, en el `.env` de la EC2 (salidas `saga_vendedor_arn` y `saga_comprador_arn` de `live`):
+`SAGA_VENDEDOR_ARN`, `SAGA_COMPRADOR_ARN`, `AWS_REGION=us-east-2` y
+`SAGA_GATEWAY_FACTORY=app.saga.aws_gateway:crear_gateway`; master las lee para iniciar ejecuciones y
+reanudar callbacks con el rol de la instancia.
+
 Para rotarlo se repiten los dos pasos (y se reinicia master y connector; la Lambda toma el nuevo
 valor en su próximo cold start). Luego `saga_enabled = true` en
 `live` (por ejemplo con `TF_VAR_saga_enabled=true` en el job). El CI corre

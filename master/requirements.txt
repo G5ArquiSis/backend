@@ -9,3 +9,4 @@ pydantic-settings==2.16.2
 newrelic>=13.6,<14
 httpx>=0.27,<1.0 #para las peticiones http asincronas
 pyjwt[crypto]>=2.9,<3.0 # verificar el swapToken (ES256) antes de aceptar un swap
+boto3>=1.35,<2.0 # adaptador de Step Functions de la saga (app/saga/aws_gateway.py)
