@@ -18,6 +18,7 @@ from app.routers import (
     negotiations,
     strategy,
 )
+from app.saga.router import router as saga_router
 
 
 @asynccontextmanager
@@ -42,3 +43,4 @@ app.include_router(market.router)
 app.include_router(experiments.router)
 app.include_router(feed.router)
 app.include_router(alerts.router)
+app.include_router(saga_router)

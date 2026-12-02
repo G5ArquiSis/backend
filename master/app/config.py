@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     # WALLET_ENABLED. El span y la política de selección no van acá: son de la estrategia
     # del ciclo (app/market/strategy.py, rol C), que se cambia sin redeploy.
     buyer_enabled: bool = False
+    saga_enabled: bool = False
     # Envíos totales de un mismo bid (con el mismo idpk) antes de darlo por vencido.
     bid_max_attempts: int = Field(default=3, ge=1)
     # JWKS para verificar el swapToken; por defecto {raíz de la wallet}/.well-known/jwks.json.
