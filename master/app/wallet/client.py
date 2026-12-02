@@ -18,6 +18,7 @@ class WalletError(Exception):
     def __init__(self, status_code: int, payload: Any):
         self.status_code = status_code
         self.payload = payload
+        self.retry_after_seconds = 1
         super().__init__(f"Wallet HTTP {status_code}: {payload}")
 
 
@@ -64,7 +65,8 @@ class WalletClient:
     El resultado final de la transaccion llega despues como un evento a la cola city.code
     """
 
-    _shared_limiters: dict[tuple[str, str], tuple[RateLimiter, RateLimiter]] = {}
+    _shared_limiters: dict[tuple[str, str],
+                           tuple[RateLimiter, RateLimiter]] = {}
 
     def __init__(
         self,
@@ -78,7 +80,8 @@ class WalletClient:
     ):
 
         if not base_url or not api_key:
-            raise ValueError("WALLET_BASE_URL y WALLET_API_KEY son obligatorias")
+            raise ValueError(
+                "WALLET_BASE_URL y WALLET_API_KEY son obligatorias")
 
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/") + "/",
@@ -117,9 +120,11 @@ class WalletClient:
     ):
 
         if method == "POST" and not idempotency_key:
-            raise ValueError("Idempotency-Key es obligatoria para escrituras en la wallet")
+            raise ValueError(
+                "Idempotency-Key es obligatoria para escrituras en la wallet")
 
-        headers = {"Idempotency-Key": str(idempotency_key)} if method == "POST" else {}
+        headers = {
+            "Idempotency-Key": str(idempotency_key)} if method == "POST" else {}
 
         for attempt in range(self.max_attempts):
             await (self._writes if method == "POST" else self._reads).acquire()
@@ -133,7 +138,8 @@ class WalletClient:
                 status = response.status_code
 
                 if status in (429, 502, 503, 504) and attempt + 1 < self.max_attempts:
-                    delay = retry_after(response.headers.get("Retry-After"), min(2**attempt, 8))
+                    delay = retry_after(response.headers.get(
+                        "Retry-After"), min(2**attempt, 8))
 
                 else:
                     if status >= 400:
@@ -141,7 +147,11 @@ class WalletClient:
                             payload = response.json()
                         except ValueError:
                             payload = response.text
-                        raise WalletError(status, payload)
+                        error = WalletError(status, payload)
+                        error.retry_after_seconds = retry_after(
+                            response.headers.get("Retry-After"), 1
+                        )
+                        raise error
                     return response.json()
 
             except (httpx.TimeoutException, httpx.TransportError):
@@ -166,7 +176,8 @@ class WalletClient:
         # Ejemplo: give = {"asset": "KWH", "amount": 10}, take = {"asset": "CR", "amount": 100}
         # lo que se retiene es el Give (KWH) de la cuenta del proponente
 
-        json_propose = {"give": give, "take": take, "expiresAt": expires_at, "memo": memo}
+        json_propose = {"give": give, "take": take,
+                        "expiresAt": expires_at, "memo": memo}
 
         return await self._request(
             "POST", "swaps", idempotency_key=idempotency_key, json=json_propose
@@ -218,7 +229,8 @@ class WalletClient:
         # es para consultar los movimientos de la wallet de la ciudad que hace la lectura,
         # en el instante de la lectura.
 
-        params = {"cycleId": cycle_id, "asset": asset, "cursor": cursor, "limit": limit}
+        params = {"cycleId": cycle_id, "asset": asset,
+                  "cursor": cursor, "limit": limit}
         return await self._request(
             "GET", "statement", params={k: v for k, v in params.items() if v is not None}
         )
