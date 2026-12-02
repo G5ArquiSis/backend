@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     outbox_poll_seconds: float = 5
     # Flag de la E2: consumo de market.{CODE} y publicación al exchange market.
     market_enabled: bool = False
+    # E3: saga en Step Functions. En la EC2 boto3 usa el rol de la instancia (sin claves).
+    aws_region: str = "us-east-2"
+    # ARN de la máquina de humo (salida smoke_state_machine_arn de infra/live). Solo pruebas.
+    saga_smoke_arn: str = ""
 
     # Límites de tasa v3 (ventana deslizante de 60 segundos)
     market_ops_per_minute: int = 60

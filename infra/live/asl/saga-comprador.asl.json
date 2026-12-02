@@ -1,0 +1,802 @@
+{
+  "Comment": "Saga del comprador (E3, ADR 0007): Reservar, Verificar token, revisar plazo, Aceptar (callback), reconciliar y registrar el resultado. Terminales: Liquidado, Rechazado (normal) y Fallo.",
+  "StartAt": "Reservar",
+  "TimeoutSeconds": 600,
+  "States": {
+    "Reservar": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Reservar",
+          "event.$": "$"
+        }
+      },
+      "ResultPath": null,
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "HTTPStatusError"
+          ],
+          "IntervalSeconds": 3,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "Verificar"
+    },
+    "Verificar": {
+      "Comment": "Firma ES256 del swapToken y términos contra el bid persistido. Token inválido = rechazo normal, no bug.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Verificar",
+          "event.$": "$"
+        }
+      },
+      "ResultPath": null,
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "SagaInvalidToken"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RechazarTokenInvalido"
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "RevisarPlazo"
+    },
+    "RevisarPlazo": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "RevisarPlazo",
+          "event.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.result.status"
+      },
+      "ResultPath": "$.plazo",
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "EvaluarPlazo"
+    },
+    "EvaluarPlazo": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.plazo.status",
+          "StringEquals": "ready",
+          "Next": "Aceptar"
+        }
+      ],
+      "Default": "RechazarSinPlazo"
+    },
+    "Aceptar": {
+      "Comment": "Callback: guarda el taskToken en master y acepta; el relay reanuda con swap-settled. Éxito o error, el resultado se confirma con la wallet.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Aceptar",
+          "event.$": "$",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "ResultPath": "$.aceptacion",
+      "TimeoutSeconds": 90,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "Reconciliar"
+        }
+      ],
+      "Next": "Reconciliar"
+    },
+    "Reconciliar": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Reconciliar",
+          "event.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.result.status"
+      },
+      "ResultPath": "$.reconciliacion",
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "EvaluarReconciliacion"
+    },
+    "EvaluarReconciliacion": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "settled",
+          "Next": "ResultadoLiquidado"
+        },
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "accepted",
+          "Next": "EsperarAceptado"
+        },
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "proposed",
+          "Next": "RechazarNoAceptado"
+        },
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "cancelled",
+          "Next": "RechazarNoAceptado"
+        },
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "expired",
+          "Next": "RechazarNoAceptado"
+        },
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "rejected",
+          "Next": "RechazarNoAceptado"
+        }
+      ],
+      "Default": "RegistrarFallo"
+    },
+    "EsperarAceptado": {
+      "Type": "Wait",
+      "Seconds": 15,
+      "Next": "ReconciliarFinal"
+    },
+    "ReconciliarFinal": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Reconciliar",
+          "event.$": "$"
+        }
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.result.status"
+      },
+      "ResultPath": "$.reconciliacion",
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "EvaluarFinal"
+    },
+    "EvaluarFinal": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "settled",
+          "Next": "ResultadoLiquidado"
+        },
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "cancelled",
+          "Next": "RechazarNoAceptado"
+        },
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "expired",
+          "Next": "RechazarNoAceptado"
+        },
+        {
+          "Variable": "$.reconciliacion.status",
+          "StringEquals": "rejected",
+          "Next": "RechazarNoAceptado"
+        }
+      ],
+      "Default": "RegistrarFallo"
+    },
+    "ResultadoLiquidado": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Resultado",
+          "event.$": "$",
+          "overrides": {
+            "status": "settled"
+          }
+        }
+      },
+      "ResultPath": null,
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "HTTPStatusError"
+          ],
+          "IntervalSeconds": 3,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "Liquidado"
+    },
+    "RechazarTokenInvalido": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Resultado",
+          "event.$": "$",
+          "overrides": {
+            "status": "rejected",
+            "reason": "TOKEN_INVALIDO"
+          }
+        }
+      },
+      "ResultPath": null,
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "HTTPStatusError"
+          ],
+          "IntervalSeconds": 3,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "Rechazado"
+    },
+    "RechazarSinPlazo": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Resultado",
+          "event.$": "$",
+          "overrides": {
+            "status": "rejected",
+            "reason": "SIN_PLAZO"
+          }
+        }
+      },
+      "ResultPath": null,
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "HTTPStatusError"
+          ],
+          "IntervalSeconds": 3,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "Rechazado"
+    },
+    "RechazarNoAceptado": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Resultado",
+          "event.$": "$",
+          "overrides": {
+            "status": "rejected",
+            "reason": "SWAP_NO_ACEPTADO"
+          }
+        }
+      },
+      "ResultPath": null,
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "SagaRateLimited"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        },
+        {
+          "ErrorEquals": [
+            "HTTPStatusError"
+          ],
+          "IntervalSeconds": 3,
+          "MaxAttempts": 6,
+          "BackoffRate": 1.5,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "RegistrarFallo"
+        }
+      ],
+      "Next": "Rechazado"
+    },
+    "Liquidado": {
+      "Type": "Succeed"
+    },
+    "Rechazado": {
+      "Type": "Succeed"
+    },
+    "RegistrarFallo": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${lambda_tareas}",
+        "Payload": {
+          "task": "Transicion",
+          "event.$": "$",
+          "overrides": {
+            "state": "Fallo",
+            "terminal": true,
+            "eventId.$": "States.Format('{}:fallo', $.idpk)"
+          }
+        }
+      },
+      "ResultPath": null,
+      "TimeoutSeconds": 40,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "SagaWalletTransient",
+            "SagaTransportError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "MaxDelaySeconds": 30,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.errorRegistro",
+          "Next": "Fallo"
+        }
+      ],
+      "Next": "Fallo"
+    },
+    "Fallo": {
+      "Type": "Fail",
+      "Error": "Fallo",
+      "Cause": "Saga del comprador sin resultado terminal: requiere revisión manual."
+    }
+  }
+}

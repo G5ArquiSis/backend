@@ -25,4 +25,5 @@ markers = ["integration: necesita un Postgres vivo (se salta si no hay)"]
 # Los módulos de connector viven en la raíz de su imagen, sin paquete contenedor.
 known-first-party = [
   "app", "config", "consumer", "events", "heartbeat", "master_client", "fake_wallet",
+  "saga_gateway",
 ]

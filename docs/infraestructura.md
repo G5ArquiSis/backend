@@ -244,6 +244,41 @@ curl -i https://api.melchort.me/history     # 401, sin token
 curl -i https://api.melchort.me/history -H "Authorization: Bearer <token>"   # 200
 ```
 
+### 12. Infraestructura como código y saga (E3)
+
+Desde la E3 la infraestructura se describe con Terraform en [`infra/`](../infra/README.md):
+`bootstrap` (a mano), `live` (lo aplica el CI de `.github/workflows/infra.yml` al mergear a
+`main`) y `recreate` (lo existente, solo descrito). Lo de esta sección se hace una sola vez:
+
+1. Aplicar `infra/bootstrap` con un perfil administrador y cargar en GitHub las variables
+   `TF_STATE_BUCKET`, `TF_ROLE_ARN` y `BUDGET_EMAILS` (ver `infra/README.md`).
+2. Cargar el valor del secreto `energyshark/wallet-api-key` con `put-secret-value`.
+3. Subir el hop limit de IMDSv2 de la instancia a 2, para que los contenedores lleguen al rol de
+   la instancia:
+
+       aws ec2 modify-instance-metadata-options --instance-id <id> \
+         --http-tokens required --http-put-response-hop-limit 2
+
+#### Alertas en New Relic (E3)
+
+`infra/live/newrelic.tf` crea la política "EnergyShark E3", sus condiciones, los destinos
+(correo y webhook a `/internal/alerts`) y el workflow, además de la integración AWS. Necesita en
+GitHub el secreto `NEW_RELIC_API_KEY` (User key), el secreto `ALERTS_WEBHOOK_TOKEN` y la variable
+`NEW_RELIC_ACCOUNT_ID`; el rol `energyshark-newrelic-integration` viene de `bootstrap`, que se
+aplica a mano antes del merge.
+
+Paso manual posterior al primer apply: borrar la condición "Connector no late" de la política
+"EnergyShark E2", porque "Connector desconectado" de la política nueva la reemplaza (si no, el
+mismo fallo avisa dos veces).
+
+#### Saga
+
+`saga_enabled` vale `false` por defecto; con `true` el CI corre `scripts/build_saga_lambda.sh`
+(código de `master/app` + wrapper, y layer con `infra/live/saga-layer-requirements.txt`) y `live`
+crea la Lambda única `energyshark-saga-tareas` y las dos máquinas de la saga. El contrato entre las
+máquinas y el código del Rol 2, el flujo y los pendientes (conectividad Lambda -> master, callbacks
+del Rol 3) están en [`saga-contrato-i1.md`](saga-contrato-i1.md).
+
 ## Rollback
 
 **Automático.** `deploy/remote-deploy.sh` respalda la versión que está corriendo
